@@ -10,6 +10,7 @@ cuerpo quieto baja min_cutoff hasta que no tiemble; luego muevete rapido y sube
 beta hasta que no haya retraso. beta depende de la unidad: estos valores son
 para pixeles de un cuadro de 1280x720.
 """
+
 from __future__ import annotations
 
 import math
@@ -58,10 +59,12 @@ class SkeletonSmoother:
     Para varias personas, crea un SkeletonSmoother por id de seguimiento.
     """
 
-    def __init__(self, n_kpts=17, min_cutoff=1.0, beta=0.005, d_cutoff=1.0,
-                 reset_after=0.5):
-        self.filters = [OneEuroFilter(min_cutoff, beta, d_cutoff)
-                        for _ in range(n_kpts)]
+    def __init__(
+        self, n_kpts=17, min_cutoff=1.0, beta=0.005, d_cutoff=1.0, reset_after=0.5
+    ):
+        self.filters = [
+            OneEuroFilter(min_cutoff, beta, d_cutoff) for _ in range(n_kpts)
+        ]
         self.reset_after = reset_after
         self.last_t = None
 

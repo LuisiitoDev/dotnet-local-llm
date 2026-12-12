@@ -11,23 +11,51 @@ Funciona igual con la salida de ONNX Runtime (CoreML EP, CUDA EP, CPU EP) o de u
 .mlpackage exportado con nms=False: solo depende de NumPy y OpenCV.
 No sirve para YOLO26 (cabeza sin NMS, otro formato de salida) ni para RTMPose.
 """
+
 from __future__ import annotations
 
 import cv2
 import numpy as np
 
 KEYPOINT_NAMES = [
-    "nose", "left_eye", "right_eye", "left_ear", "right_ear",
-    "left_shoulder", "right_shoulder", "left_elbow", "right_elbow",
-    "left_wrist", "right_wrist", "left_hip", "right_hip",
-    "left_knee", "right_knee", "left_ankle", "right_ankle",
+    "nose",
+    "left_eye",
+    "right_eye",
+    "left_ear",
+    "right_ear",
+    "left_shoulder",
+    "right_shoulder",
+    "left_elbow",
+    "right_elbow",
+    "left_wrist",
+    "right_wrist",
+    "left_hip",
+    "right_hip",
+    "left_knee",
+    "right_knee",
+    "left_ankle",
+    "right_ankle",
 ]
 NUM_KPTS = 17
 
 # Pares de articulaciones para dibujar el esqueleto (indices COCO)
 SKELETON = [
-    (5, 7), (7, 9), (6, 8), (8, 10), (5, 6), (5, 11), (6, 12), (11, 12),
-    (11, 13), (13, 15), (12, 14), (14, 16), (0, 1), (0, 2), (1, 3), (2, 4),
+    (5, 7),
+    (7, 9),
+    (6, 8),
+    (8, 10),
+    (5, 6),
+    (5, 11),
+    (6, 12),
+    (11, 12),
+    (11, 13),
+    (13, 15),
+    (12, 14),
+    (14, 16),
+    (0, 1),
+    (0, 2),
+    (1, 3),
+    (2, 4),
 ]
 
 
@@ -43,7 +71,7 @@ def letterbox(frame: np.ndarray, size: int = 640, pad_value: int = 114):
     pad_x = (size - new_w) // 2
     pad_y = (size - new_h) // 2
     out = np.full((size, size, 3), pad_value, dtype=np.uint8)
-    out[pad_y:pad_y + new_h, pad_x:pad_x + new_w] = resized
+    out[pad_y : pad_y + new_h, pad_x : pad_x + new_w] = resized
     return out, (scale, pad_x, pad_y)
 
 
@@ -106,8 +134,10 @@ def postprocess(
         x2 = (p[0] + p[2] / 2 - pad_x) / scale
         y2 = (p[1] + p[3] / 2 - pad_y) / scale
         box = [
-            float(np.clip(x1, 0, w)), float(np.clip(y1, 0, h)),
-            float(np.clip(x2, 0, w)), float(np.clip(y2, 0, h)),
+            float(np.clip(x1, 0, w)),
+            float(np.clip(y1, 0, h)),
+            float(np.clip(x2, 0, w)),
+            float(np.clip(y2, 0, h)),
         ]
 
         kpts = p[5:].reshape(NUM_KPTS, 3).astype(np.float32).copy()
@@ -128,8 +158,13 @@ def draw(frame: np.ndarray, persons: list[dict]) -> np.ndarray:
         k = person["keypoints"]
         for a, b in SKELETON:
             if not (np.isnan(k[a, 0]) or np.isnan(k[b, 0])):
-                cv2.line(frame, (int(k[a, 0]), int(k[a, 1])),
-                         (int(k[b, 0]), int(k[b, 1])), (255, 160, 0), 2)
+                cv2.line(
+                    frame,
+                    (int(k[a, 0]), int(k[a, 1])),
+                    (int(k[b, 0]), int(k[b, 1])),
+                    (255, 160, 0),
+                    2,
+                )
         for x, y, _ in k:
             if not np.isnan(x):
                 cv2.circle(frame, (int(x), int(y)), 3, (0, 0, 255), -1)
@@ -147,12 +182,17 @@ def make_session(model_path: str, profile_compute_plan: bool = False):
     available = ort.get_available_providers()
     providers = []
     if "CoreMLExecutionProvider" in available:
-        providers.append(("CoreMLExecutionProvider", {
-            "ModelFormat": "MLProgram",
-            "MLComputeUnits": "ALL",  # prueba tambien "CPUAndNeuralEngine"
-            "RequireStaticInputShapes": "1",
-            "ProfileComputePlan": "1" if profile_compute_plan else "0",
-        }))
+        providers.append(
+            (
+                "CoreMLExecutionProvider",
+                {
+                    "ModelFormat": "MLProgram",
+                    "MLComputeUnits": "ALL",  # prueba tambien "CPUAndNeuralEngine"
+                    "RequireStaticInputShapes": "1",
+                    "ProfileComputePlan": "1" if profile_compute_plan else "0",
+                },
+            )
+        )
     if "CUDAExecutionProvider" in available:
         providers.append("CUDAExecutionProvider")
     providers.append("CPUExecutionProvider")
@@ -181,8 +221,15 @@ if __name__ == "__main__":
         persons = postprocess(out, meta, frame.shape)
         ms = (time.perf_counter() - t0) * 1000
         draw(frame, persons)
-        cv2.putText(frame, f"{ms:.1f} ms", (10, 30), cv2.FONT_HERSHEY_SIMPLEX,
-                    1, (0, 255, 255), 2)
+        cv2.putText(
+            frame,
+            f"{ms:.1f} ms",
+            (10, 30),
+            cv2.FONT_HERSHEY_SIMPLEX,
+            1,
+            (0, 255, 255),
+            2,
+        )
         cv2.imshow("Pose", frame)
         if cv2.waitKey(1) & 0xFF == ord("q"):
             break
