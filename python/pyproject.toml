@@ -7,6 +7,9 @@ dependencies = ["numpy", "opencv-python"]
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
 
+[tool.setuptools.packages.find]
+include = ["edge*", "shared*"]
+
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
