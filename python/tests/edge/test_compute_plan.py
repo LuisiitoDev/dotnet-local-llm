@@ -1,4 +1,5 @@
 import sys
+import weakref
 from types import ModuleType, SimpleNamespace
 
 import pytest
@@ -45,6 +46,7 @@ def _fake_coremltools(monkeypatch, operations, calls):
     class FakeMLModel:
         def __init__(self, path, compute_units):
             calls["model"] = (path, compute_units)
+            calls["model_ref"] = weakref.ref(self)
 
         def get_compiled_model_path(self):
             return "/compiled/model.mlmodelc"
@@ -52,6 +54,8 @@ def _fake_coremltools(monkeypatch, operations, calls):
     class FakeMLComputePlan:
         @staticmethod
         def load_from_path(path, compute_units):
+            # Real coremltools deletes the temporary .mlmodelc when its MLModel is freed.
+            assert calls["model_ref"]() is not None, "MLModel freed before load"
             calls["plan"] = (path, compute_units)
             return FakePlan(operations)
 

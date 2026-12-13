@@ -51,7 +51,9 @@ def op_devices(
     from coremltools.models.compute_plan import MLComputePlan
 
     cu = getattr(coremltools.ComputeUnit, compute_units)
-    compiled = MLModel(str(mlpackage_path), compute_units=cu).get_compiled_model_path()
+    # Keep the MLModel referenced: freeing it deletes the temporary .mlmodelc before the load.
+    model = MLModel(str(mlpackage_path), compute_units=cu)
+    compiled = model.get_compiled_model_path()
     plan = MLComputePlan.load_from_path(path=compiled, compute_units=cu)
     main = plan.model_structure.program.functions["main"]
 
