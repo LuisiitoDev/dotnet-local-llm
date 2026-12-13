@@ -4,6 +4,7 @@ from pathlib import Path
 
 import coremltools as ct
 import cv2
+import mediapipe as mp
 import numpy as np
 import requests
 from PIL import Image
@@ -16,7 +17,6 @@ FIGURA_URL = f"http://{IP_PC}:5080/api/figure"
 COOLDOWN_SEGUNDOS = 15
 UMBRAL = 0.55
 CLASES = {0: "persona", 15: "gato", 16: "perro"}  # índices COCO
-MUNECA_DER, HOMBRO_DER = 10, 6  # índices de keypoints COCO
 MIN_PUNTOS = 5  # trazos más cortos se descartan
 BASE = Path(__file__).parent
 # ---------------------
@@ -31,8 +31,7 @@ def cargar(pt):
 
 
 modelo = cargar("yolov8n.pt")  # alertas por objeto
-pose_model = cargar("yolov8n-pose.pt")  # muñecas
-POSE_OUT = pose_model.get_spec().description.output[0].name
+hands = mp.solutions.hands.Hands(max_num_hands=1, min_detection_confidence=0.6, min_tracking_confidence=0.5)
 
 cap = cv2.VideoCapture(0)
 if not cap.isOpened():
@@ -60,18 +59,22 @@ def detectar(frame):
     return res
 
 
-def muneca(frame):
-    """(x, y) de la muñeca derecha y y del hombro derecho en px, o None."""
+def dedo_indice(frame):
+    """(x, y) en px de la punta del índice si solo el índice está extendido, o None."""
     h, w = frame.shape[:2]
-    filas = np.array(pose_model.predict({"image": a_imagen(frame)})[POSE_OUT])[0]
-    filas = filas[filas[:, 4] >= UMBRAL]
-    if len(filas) == 0:
+    res = hands.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    if not res.multi_hand_landmarks:
         return None
-    kp = filas[np.argmax(filas[:, 4])][6:].reshape(17, 3)
-    if kp[MUNECA_DER, 2] < 0.5 or kp[HOMBRO_DER, 2] < 0.5:
+    lm = res.multi_hand_landmarks[0].landmark
+    muneca = lm[0]
+
+    def extendido(punta, nudillo):
+        return np.hypot(lm[punta].x - muneca.x, lm[punta].y - muneca.y) > \
+            np.hypot(lm[nudillo].x - muneca.x, lm[nudillo].y - muneca.y)
+
+    if not extendido(8, 6) or any(extendido(t, n) for t, n in ((12, 10), (16, 14), (20, 18))):
         return None
-    sx, sy = w / 640, h / 640
-    return (kp[MUNECA_DER, 0] * sx, kp[MUNECA_DER, 1] * sy, kp[HOMBRO_DER, 1] * sy)
+    return (lm[8].x * w, lm[8].y * h)
 
 
 def enviar_alerta(objeto, confianza):
@@ -116,7 +119,7 @@ def nuevo_panel():
     return {"crudo": [], "figura": None, "texto": "listo"}
 
 
-print("Cámara iniciada. Mano derecha sobre el hombro = dibujar. 'c' limpia el panel, 'q' sale.")
+print("Cámara iniciada. Apunta con el índice para dibujar. 'c' limpia el panel, 'q' sale.")
 
 panel = nuevo_panel()
 trazo, activo_prev, fallos = [], False, 0
@@ -144,8 +147,8 @@ while True:
         threading.Thread(target=enviar_alerta, args=(mejor[4], mejor[5]), daemon=True).start()
 
     # Trazo con la mano derecha
-    p = muneca(frame)
-    activo = p is not None and p[1] < p[2]  # muñeca más arriba que el hombro (y menor = arriba)
+    p = dedo_indice(frame)
+    activo = p is not None
     if activo:
         if not activo_prev:
             trazo = []
