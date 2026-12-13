@@ -256,3 +256,43 @@ class FakeCap:
 
     def release(self) -> None:
         pass
+
+
+def test_toggle_pending_flips_on_p_only():
+    assert app.toggle_pending(False, ord("p")) is True
+    assert app.toggle_pending(True, ord("p")) is False
+    for key in (ord("q"), 27, -1, 255):
+        assert app.toggle_pending(True, key) is True
+        assert app.toggle_pending(False, key) is False
+
+
+class _RecordingPipeline:
+    """Records the `pending` argument of each step; returns no-box ticks."""
+
+    def __init__(self) -> None:
+        self.fsm = GestureFsm(FsmParams())
+        self.seen: list[bool] = []
+
+    def step(self, t, frame, pending=False):
+        self.seen.append(pending)
+        return _tick(t, None)
+
+
+def test_process_passes_pending_to_step_and_frame_log(tmp_path):
+    pipeline = _RecordingPipeline()
+    flag = app.DebugPending()
+    frames_path = tmp_path / "frames.csv"
+    framelog = FrameLog(frames_path)
+    frame = np.zeros((FRAME_H, FRAME_W, 3), np.uint8)
+    try:
+        process = app.make_process(pipeline, None, framelog, flag)
+        process(0.1, frame)
+        flag.on = app.toggle_pending(flag.on, ord("p"))
+        process(0.2, frame)
+    finally:
+        framelog.close()
+
+    assert pipeline.seen == [False, True]
+    with open(frames_path, encoding="utf-8", newline="") as f:
+        rows = list(csv.DictReader(f))
+    assert [row["pending"] for row in rows] == ["0", "1"]

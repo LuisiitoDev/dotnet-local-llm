@@ -6,6 +6,7 @@ import argparse
 import json
 import sys
 from collections.abc import Callable, Sequence
+from dataclasses import dataclass
 from pathlib import Path
 
 import cv2
@@ -24,6 +25,19 @@ _ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MODEL = "models/yolov8n-pose.mlpackage"
 _DEFAULT_NODE_ID = "mac-mini-m1"
 _DEFAULT_CAMERA_ID = "cam0"
+DEBUG_PENDING_KEY = "p"
+
+
+def toggle_pending(pending: bool, key: int) -> bool:
+    """Flip the debug flag on `DEBUG_PENDING_KEY`; any other key (255 = no key) leaves it."""
+    return not pending if key == ord(DEBUG_PENDING_KEY) else pending
+
+
+@dataclass
+class DebugPending:
+    """The debug `pending` flag: written by show (main thread), read by process (inference thread)."""
+
+    on: bool = False
 
 
 def summarize(
@@ -79,13 +93,15 @@ def make_process(
     pipeline: Pipeline,
     events: EventWriter | None,
     framelog: FrameLog | None,
+    debug: DebugPending | None = None,
 ) -> Callable[[float, np.ndarray], Tick]:
     """Inference-thread step: pipeline, then event file, then frame log (docs/specs/US-05.md)."""
     last_box: tuple[float, float, float, float] | None = None
 
     def process(t: float, frame: np.ndarray) -> Tick:
         nonlocal last_box
-        tick = pipeline.step(t, frame, False)
+        pending = debug.on if debug is not None else False
+        tick = pipeline.step(t, frame, pending=pending)
         if tick.box is not None:
             last_box = tick.box
         event = None
@@ -102,7 +118,7 @@ def make_process(
                 t,
                 scores,
                 pipeline.fsm,
-                False,
+                pending,
                 tick.confirmation,
                 event["event_id"] if event else None,
             )
@@ -154,7 +170,8 @@ def main(argv: list[str] | None = None) -> int:
     fps = float(cap.get(cv2.CAP_PROP_FPS))
     print(f"camera {width}x{height} @ {fps:.1f}")
 
-    worker = InferenceWorker(make_process(pipeline, events, framelog))
+    pending_flag = DebugPending()
+    worker = InferenceWorker(make_process(pipeline, events, framelog, pending_flag))
     min_conf = cfg.gestures.min_conf
 
     def read_frame() -> np.ndarray | None:
@@ -172,9 +189,13 @@ def main(argv: list[str] | None = None) -> int:
             lines = status_lines(
                 scores, str(tick.state), tick.gesture, tick.score, fps_now, step
             )
+        if pending_flag.on:
+            lines = [lines[0], "PENDING (debug)", *lines[1:]]
         draw_status(frame, lines)
         cv2.imshow("edge-ai", frame)
-        return cv2.waitKey(1) & 0xFF
+        key = cv2.waitKey(1) & 0xFF
+        pending_flag.on = toggle_pending(pending_flag.on, key)
+        return key
 
     worker.start()
     try:
