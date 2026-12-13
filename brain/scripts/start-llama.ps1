@@ -33,7 +33,8 @@ $arguments = @(
     '-ngl', $config.GpuLayers,
     '--host', $config.LlamaHost,
     '--port', $config.LlamaPort,
-    '--jinja'
+    '--jinja',
+    '--reasoning', 'off'
 )
 
 if ($PrintOnly) {
