@@ -1,0 +1,19 @@
+# Edge sensor thresholds (DESIGN.md › Gestures, › Gesture state machine). Read once at startup.
+gestures:
+  min_conf: 0.5                  # confidence, a joint is visible at or above this (pose_yolo)
+  raise_above_nose_sw: 0.2       # shoulder widths, wrist this far above the nose
+  raise_max_speed_sw_s: 0.5      # shoulder widths per second, wrist speed limit while raised
+  still_window_s: 0.3            # seconds, window for the stillness check of a raised hand
+  cross_min_reach_sw: 1.0        # shoulder widths, wrist past the opposite shoulder line
+  wave_window_s: 1.5             # seconds, frames kept for the wave rule
+  wave_direction_changes: 3      # count, direction changes needed in the wave window
+  wave_min_swing_sw: 0.3         # shoulder widths, swing that counts as a direction change
+fsm:
+  enter: 0.80                    # score, rule is met (candidate starts) at or above this
+  leave: 0.60                    # score, below this starts the grace timer
+  grace_s: 0.15                  # seconds below leave tolerated before returning to IDLE
+  hold_wave_s: 1.5               # seconds, hold time before a wave confirms
+  hold_hand_raised_s: 0.7        # seconds, hold time before a hand_raised confirms
+  hold_arms_crossed_s: 1.0       # seconds, hold time before an arms_crossed confirms
+  min_hold_ratio: 0.8            # ratio, share of hold frames at or above enter (0 to 1)
+  cooldown_s: 2.0                # seconds, cooldown after a confirmation

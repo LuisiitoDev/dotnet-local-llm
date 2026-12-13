@@ -2,7 +2,7 @@
 name = "edge-ai"
 version = "0.1.0"
 requires-python = ">=3.11"
-dependencies = ["numpy", "opencv-python"]
+dependencies = ["numpy", "opencv-python", "pyyaml"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
