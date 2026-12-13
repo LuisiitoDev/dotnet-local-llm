@@ -1,0 +1,49 @@
+## .NET build output
+bin/
+obj/
+out/
+[Dd]ebug/
+[Rr]elease/
+x64/
+*.dll
+*.exe
+*.pdb
+*.cache
+*.binlog
+
+## Test results and coverage
+TestResults/
+[Tt]est[Rr]esults/
+*.trx
+coverage*.xml
+.testPublish/
+
+## IDE
+.vs/
+.idea/
+*.user
+*.suo
+*.userprefs
+.vscode/
+
+## NuGet
+*.nupkg
+*.snupkg
+project.lock.json
+project.fragment.lock.json
+artifacts/
+
+## Local models and secrets (never commit)
+*.gguf
+models/
+tools/
+.env
+.env.*
+*.pem
+*.pfx
+secrets.json
+appsettings.Development.json
+
+## OS
+Thumbs.db
+Desktop.ini

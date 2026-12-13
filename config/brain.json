@@ -1,0 +1,13 @@
+{
+  "Brain": {
+    "LlamaServerExe": "tools/llama/llama-server.exe",
+    "ModelPath": "models/gemma-4-e4b-Q5_K_M.gguf",
+    "LlamaHost": "127.0.0.1",
+    "LlamaPort": 8081,
+    "CtxSize": 8192,
+    "GpuLayers": 99,
+    "BrainUrl": "http://127.0.0.1:5080",
+    "Temperature": 0.25,
+    "RequestTimeoutSeconds": 60
+  }
+}
