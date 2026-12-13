@@ -5,21 +5,25 @@ from __future__ import annotations
 import argparse
 import json
 import sys
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import cv2
 import numpy as np
 
 from edge.edge_sensor.config import load_edge_config
+from edge.edge_sensor.framelog import FrameLog
 from edge.edge_sensor.live import LiveStats, run_live
 from edge.edge_sensor.perception.backends import BACKENDS, make_backend
 from edge.edge_sensor.pipeline import Pipeline, Tick
+from edge.edge_sensor.publisher import EventWriter, normalize_box
 from edge.edge_sensor.window import draw_skeleton, draw_status, status_lines
 from edge.edge_sensor.worker import InferenceWorker
 
 _ROOT = Path(__file__).resolve().parents[2]
 _DEFAULT_MODEL = "models/yolov8n-pose.mlpackage"
+_DEFAULT_NODE_ID = "mac-mini-m1"
+_DEFAULT_CAMERA_ID = "cam0"
 
 
 def summarize(
@@ -59,14 +63,63 @@ def _parse(argv: list[str] | None) -> argparse.Namespace:
     parser.add_argument("--model", default=_DEFAULT_MODEL)
     parser.add_argument("--config", type=Path, default=None)
     parser.add_argument("--seconds", type=float, default=None)
+    parser.add_argument("--events", default=None)
+    parser.add_argument("--framelog", default=None)
+    parser.add_argument("--node-id", default=_DEFAULT_NODE_ID)
+    parser.add_argument("--camera-id", default=_DEFAULT_CAMERA_ID)
     return parser.parse_args(argv)
+
+
+def _repo_path(value: str) -> Path:
+    path = Path(value)
+    return path if path.is_absolute() else _ROOT / path
+
+
+def make_process(
+    pipeline: Pipeline,
+    events: EventWriter | None,
+    framelog: FrameLog | None,
+) -> Callable[[float, np.ndarray], Tick]:
+    """Inference-thread step: pipeline, then event file, then frame log (docs/specs/US-05.md)."""
+    last_box: tuple[float, float, float, float] | None = None
+
+    def process(t: float, frame: np.ndarray) -> Tick:
+        nonlocal last_box
+        tick = pipeline.step(t, frame, False)
+        if tick.box is not None:
+            last_box = tick.box
+        event = None
+        if (
+            events is not None
+            and tick.confirmation is not None
+            and last_box is not None
+        ):
+            bbox = normalize_box(last_box, *tick.frame_wh)
+            event = events.write(tick.confirmation, bbox)
+        if framelog is not None:
+            scores = {k: (v.score, v.side) for k, v in tick.scores.items()}
+            framelog.write(
+                t,
+                scores,
+                pipeline.fsm,
+                False,
+                tick.confirmation,
+                event["event_id"] if event else None,
+            )
+        return tick
+
+    return process
+
+
+def _close_all(*closables: EventWriter | FrameLog | None) -> None:
+    for closable in closables:
+        if closable is not None:
+            closable.close()
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse(argv)
-    model = Path(args.model)
-    if not model.is_absolute():
-        model = _ROOT / model
+    model = _repo_path(args.model)
     try:
         cfg = load_edge_config(args.config)
         backend = make_backend(args.backend, model)
@@ -75,9 +128,22 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
+    events: EventWriter | None = None
+    framelog: FrameLog | None = None
+    try:
+        if args.events is not None:
+            events = EventWriter(_repo_path(args.events), args.node_id, args.camera_id)
+        if args.framelog is not None:
+            framelog = FrameLog(_repo_path(args.framelog))
+    except OSError as exc:
+        _close_all(events)
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+
     cap = cv2.VideoCapture(args.camera)
     if not cap.isOpened():
         cap.release()
+        _close_all(events, framelog)
         print(f"error: camera {args.camera} did not open", file=sys.stderr)
         return 2
     cap.set(cv2.CAP_PROP_FRAME_WIDTH, cfg.live.width)
@@ -88,7 +154,7 @@ def main(argv: list[str] | None = None) -> int:
     fps = float(cap.get(cv2.CAP_PROP_FPS))
     print(f"camera {width}x{height} @ {fps:.1f}")
 
-    worker = InferenceWorker(pipeline.step)
+    worker = InferenceWorker(make_process(pipeline, events, framelog))
     min_conf = cfg.gestures.min_conf
 
     def read_frame() -> np.ndarray | None:
@@ -127,6 +193,7 @@ def main(argv: list[str] | None = None) -> int:
         worker.stop()
         cap.release()
         cv2.destroyAllWindows()
+        _close_all(events, framelog)
 
     summary = summarize(
         stats, worker.step_ms, worker.dropped, args.backend, (width, height, fps)
