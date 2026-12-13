@@ -1,13 +1,14 @@
 """Phase-1 gate report: reads one session's event file (JSON Lines) and frame log (CSV).
 
-This slice holds the shared names and the two input loaders. The evaluation and the
-CLI are added in later slices. Standard library only; reads files and writes nothing.
+This slice holds the shared names, the two input loaders and `evaluate`. The CLI is
+added in a later slice. Standard library only; reads files and writes nothing.
 """
 
 from __future__ import annotations
 
 import csv
 import dataclasses
+import itertools
 import json
 import math
 from pathlib import Path
@@ -117,3 +118,85 @@ def load_frames(path: Path) -> list[dict[str, Any]]:
     if not frames:
         raise ReportInputError(path, 1, "frame log has no rows")
     return frames
+
+
+def _percentile(values: list[float], q: float) -> float | None:
+    if not values:
+        return None
+    return sorted(values)[math.ceil(q * len(values)) - 1]
+
+
+def evaluate(
+    session: str,
+    gesture: str | None,
+    events: list[dict],
+    frames: list[dict],
+    attempts: int,
+    min_confirmed: int,
+    min_idle_s: float,
+    max_p95_ms: float,
+) -> SessionResult:
+    counts = dict.fromkeys(GESTURES, 0)
+    for event in events:
+        name = event["gesture"]["name"]
+        if name in counts:
+            counts[name] += 1
+    max_score = {g: max(f[g] for f in frames) for g in GESTURES}
+    aborted = dict.fromkeys(GESTURES, 0)
+    for prev, row in itertools.pairwise(frames):
+        if (
+            prev["state"] in ("CANDIDATE", "HOLDING")
+            and prev["gesture"] in aborted
+            and row["state"] == "IDLE"
+            and not row["event_id"]
+        ):
+            aborted[prev["gesture"]] += 1
+    duration = frames[-1]["t"] - frames[0]["t"]
+    fps = (len(frames) - 1) / duration if duration > 0 else 0.0
+    latencies = [f["latency_ms"] for f in frames if f["event_id"]]
+    p50, p95 = _percentile(latencies, 0.50), _percentile(latencies, 0.95)
+
+    target = gesture if session == "hold" else session
+    reasons: list[str] = []
+    if session == "idle":
+        if any(f["pending"] for f in frames):
+            reasons.append("invalid: pending was on")
+        if duration < min_idle_s:
+            reasons.append(f"invalid: duration {duration:.1f} s < {min_idle_s:g} s")
+        if sum(counts.values()):
+            reasons.append(f"events during idle: {sum(counts.values())}")
+    else:
+        if target not in counts:
+            raise ValueError("hold session needs a gesture")
+        others = sum(n for g, n in counts.items() if g != target)
+        if others:
+            reasons.append(f"other gestures fired: {others}")
+        if session == "hold":
+            if counts[target] != attempts:
+                reasons.append(f"{counts[target]} events, expected {attempts}")
+        else:
+            if counts[target] > attempts:
+                reasons.append("double events")
+            elif counts[target] < min_confirmed:
+                reasons.append(f"{counts[target]} events < {min_confirmed}")
+            if p95 is None:
+                reasons.append("no latency")
+            elif p95 > max_p95_ms:
+                reasons.append(f"p95 {p95:g} ms > {max_p95_ms:g} ms")
+    ids = {e["event_id"] for e in events}
+    frame_ids = {f["event_id"] for f in frames if f["event_id"]}
+    reasons.extend(f"files disagree: {i}" for i in sorted(ids ^ frame_ids))
+    return SessionResult(
+        session=session,
+        gesture=gesture if session == "hold" else None,
+        verdict="FAIL" if reasons else "PASS",
+        reasons=reasons,
+        events=counts,
+        duration_s=duration,
+        fps=fps,
+        latency_ms=latencies,
+        p50_ms=p50,
+        p95_ms=p95,
+        max_score=max_score,
+        aborted=aborted,
+    )

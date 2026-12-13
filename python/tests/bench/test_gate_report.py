@@ -33,7 +33,7 @@ def row(t, state="IDLE", gesture="", pending=0, eid="", lat="", scores=(0.0, 0.0
     ]
 
 
-def write(tmp_path, gestures, lats=None, seconds=100.0):
+def write(tmp_path, gestures, lats=None, seconds=100.0, rows=None):
     """Events + frames at 10 FPS; one event per entry of `gestures`."""
     lats = lats or [1550] * len(gestures)
     frames = [row(i / 10) for i in range(int(seconds * 10) + 1)]
@@ -48,7 +48,7 @@ def write(tmp_path, gestures, lats=None, seconds=100.0):
     with fr.open("w", newline="", encoding="utf-8") as f:
         w = csv.writer(f, lineterminator="\n")
         w.writerow(HEADER)
-        w.writerows(frames)
+        w.writerows(rows if rows is not None else frames)
     return ev, fr
 
 
@@ -148,3 +148,99 @@ def test_missing_file_raises_line_zero(tmp_path, loader_name):
 
     assert info.value.line == 0
     assert info.value.path.name == "none.file"
+
+
+def result(session, ev, fr, gesture=None, attempts=20):
+    return gr.evaluate(
+        session,
+        gesture,
+        gr.load_jsonl(ev),
+        gr.load_frames(fr),
+        attempts,
+        19,
+        600.0,
+        1700.0,
+    )
+
+
+def test_wave_pass(tmp_path):
+    ev, fr = write(tmp_path, ["wave"] * 20)
+    r = result("wave", ev, fr)
+    assert r.verdict == "PASS" and r.events["wave"] == 20 and r.p95_ms == 1550
+    assert abs(r.fps - 10.0) < 0.01 and r.duration_s == pytest.approx(100.0)
+
+
+@pytest.mark.parametrize(
+    ("gestures", "reason"),
+    [
+        (["wave"] * 18, "18 events"),
+        (["wave"] * 21, "double events"),
+        (["wave"] * 19 + ["hand_raised"], "other gestures"),
+    ],
+)
+def test_wave_count_fail(tmp_path, gestures, reason):
+    ev, fr = write(tmp_path, gestures)
+    r = result("wave", ev, fr)
+    assert r.verdict == "FAIL" and any(reason in x for x in r.reasons)
+
+
+def test_idle_pass_and_fail_cases(tmp_path):
+    ev, fr = write(tmp_path, [], seconds=601)
+    assert result("idle", ev, fr).verdict == "PASS"
+    ev, fr = write(tmp_path, ["wave"], seconds=601)
+    assert result("idle", ev, fr).verdict == "FAIL"
+    ev, fr = write(tmp_path, [], seconds=601)
+    lines = fr.read_text(encoding="utf-8").splitlines()
+    lines[5] = lines[5].replace(",0,,", ",1,,")
+    fr.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    r = result("idle", ev, fr)
+    assert r.verdict == "FAIL" and r.reasons[0].startswith("invalid:")
+    ev, fr = write(tmp_path, [], seconds=599)
+    r = result("idle", ev, fr)
+    assert r.verdict == "FAIL" and r.reasons[0].startswith("invalid:")
+
+
+@pytest.mark.parametrize(("n", "verdict"), [(5, "PASS"), (6, "FAIL"), (4, "FAIL")])
+def test_hold(tmp_path, n, verdict):
+    ev, fr = write(tmp_path, ["hand_raised"] * n)
+    assert result("hold", ev, fr, "hand_raised", attempts=5).verdict == verdict
+
+
+@pytest.mark.parametrize(
+    ("slow", "p95", "verdict"), [(1, 1500, "PASS"), (2, 2500, "FAIL")]
+)
+def test_p95_nearest_rank(tmp_path, slow, p95, verdict):
+    lats = [1500] * (20 - slow) + [2500] * slow
+    ev, fr = write(tmp_path, ["wave"] * 20, lats=lats)
+    r = result("wave", ev, fr)
+    assert r.p95_ms == p95 and r.p50_ms == 1500 and r.verdict == verdict
+
+
+def test_no_latency_is_fail(tmp_path):
+    ev, fr = write(tmp_path, [])
+    r = result("wave", ev, fr)
+    assert r.p95_ms is None and r.verdict == "FAIL" and "no latency" in r.reasons
+
+
+def test_files_disagree(tmp_path):
+    ev, fr = write(tmp_path, ["wave"] * 20)
+    with ev.open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"event_id": "extra", "gesture": {"name": "wave"}}) + "\n")
+    assert "files disagree: extra" in result("wave", ev, fr).reasons
+    ev, fr = write(tmp_path, ["wave"] * 20)
+    ev.write_text("\n".join(ev.read_text(encoding="utf-8").splitlines()[1:]) + "\n")
+    assert "files disagree: id-0" in result("wave", ev, fr).reasons
+
+
+def test_aborted_and_max_score(tmp_path):
+    rows = [
+        row(0.0),
+        row(0.1, "CANDIDATE", "wave", scores=(0.9, 0.2, 0.0)),
+        row(0.2, "IDLE", scores=(0.3, 0.0, 0.5)),
+        row(0.3, "HOLDING", "arms_crossed", scores=(0.0, 0.0, 0.7)),
+        row(0.4),
+    ]
+    ev, fr = write(tmp_path, [], rows=rows)
+    r = result("wave", ev, fr)
+    assert r.aborted == {"wave": 1, "hand_raised": 0, "arms_crossed": 1}
+    assert r.max_score == {"wave": 0.9, "hand_raised": 0.2, "arms_crossed": 0.7}
