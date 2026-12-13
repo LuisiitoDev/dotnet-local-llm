@@ -22,7 +22,7 @@ public sealed class BrainOptionsTests
         Assert.Equal(8192, options.CtxSize);
         Assert.Equal(99, options.GpuLayers);
         Assert.Equal("http://0.0.0.0:5080", options.BrainUrl);
-        Assert.Equal(0.25, options.Temperature);
+        Assert.Equal(0, options.Temperature);
         Assert.Equal(60, options.RequestTimeoutSeconds);
     }
 

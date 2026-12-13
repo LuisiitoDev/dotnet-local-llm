@@ -7,7 +7,7 @@
     "CtxSize": 8192,
     "GpuLayers": 99,
     "BrainUrl": "http://0.0.0.0:5080",
-    "Temperature": 0.25,
+    "Temperature": 0,
     "RequestTimeoutSeconds": 60
   }
 }
