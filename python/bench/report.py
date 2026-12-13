@@ -14,6 +14,7 @@ _POWER_PATTERNS = {
     "ane": re.compile(r"^ANE Power:\s*(\d+(?:\.\d+)?)\s*mW\b", re.MULTILINE),
     "gpu": re.compile(r"^GPU Power:\s*(\d+(?:\.\d+)?)\s*mW\b", re.MULTILINE),
 }
+_SAMPLE_HEADER = re.compile(r"^\*\*\* Sampled system activity", re.MULTILINE)
 _SWAP_PATTERN = re.compile(
     r"^vm\.swapusage:.*?\bused\s*=\s*(\d+(?:\.\d+)?)\s*([MG])\b",
     re.MULTILINE,
@@ -38,14 +39,36 @@ def summarize(values_ms: Sequence[float]) -> dict[str, float]:
 
 
 def parse_powermetrics(text: str) -> dict[str, float | int | None]:
-    """Parse ANE and GPU power samples from powermetrics output."""
-    parsed: dict[str, float | int | None] = {"samples": 0}
-    for device, pattern in _POWER_PATTERNS.items():
-        values = [float(value) for value in pattern.findall(text)]
-        parsed[f"{device}_mw_mean"] = statistics.fmean(values) if values else None
-        parsed[f"{device}_mw_max"] = max(values) if values else None
-        if device == "ane":
-            parsed["samples"] = len(values)
+    """Parse ANE and GPU power samples from powermetrics output.
+
+    With sample headers, each header starts a sample and only the first ANE and
+    first GPU line of that sample count. Without headers, every matching line counts.
+    """
+    headers = [match.start() for match in _SAMPLE_HEADER.finditer(text)]
+    values: dict[str, list[float]] = {device: [] for device in _POWER_PATTERNS}
+    if headers:
+        ends = headers[1:] + [len(text)]
+        samples = 0
+        for start, end in zip(headers, ends):
+            block = text[start:end]
+            found = False
+            for device, pattern in _POWER_PATTERNS.items():
+                match = pattern.search(block)
+                if match:
+                    values[device].append(float(match.group(1)))
+                    found = True
+            samples += found
+    else:
+        for device, pattern in _POWER_PATTERNS.items():
+            values[device] = [float(value) for value in pattern.findall(text)]
+        samples = len(values["ane"])
+
+    parsed: dict[str, float | int | None] = {"samples": samples}
+    for device, device_values in values.items():
+        parsed[f"{device}_mw_mean"] = (
+            statistics.fmean(device_values) if device_values else None
+        )
+        parsed[f"{device}_mw_max"] = max(device_values) if device_values else None
     return parsed
 
 

@@ -49,6 +49,41 @@ def test_parse_powermetrics_reads_power_not_residency() -> None:
     }
 
 
+def test_parse_powermetrics_counts_first_gpu_line_per_sample() -> None:
+    text = """Some preamble before the first sample
+*** Sampled system activity (Fri Dec 12 10:00:00 2026 +0100) (1003.21ms elapsed) ***
+
+**** Processor usage ****
+CPU Power: 150 mW
+GPU Power: 1000 mW
+ANE Power: 200 mW
+Combined Power (CPU + GPU + ANE): 1350 mW
+
+**** GPU usage ****
+GPU HW active residency:  45.20% (900 MHz: 45%)
+GPU Power: 1500 mW
+*** Sampled system activity (Fri Dec 12 10:00:01 2026 +0100) (1000.87ms elapsed) ***
+
+**** Processor usage ****
+CPU Power: 170 mW
+GPU Power: 3000 mW
+ANE Power: 400 mW
+Combined Power (CPU + GPU + ANE): 3570 mW
+
+**** GPU usage ****
+GPU HW active residency:  80.10% (900 MHz: 80%)
+GPU Power: 2000 mW
+"""
+
+    parsed = parse_powermetrics(text)
+
+    assert parsed["samples"] == 2
+    assert parsed["ane_mw_mean"] == 300.0
+    assert parsed["ane_mw_max"] == 400.0
+    assert parsed["gpu_mw_mean"] == 2000.0
+    assert parsed["gpu_mw_max"] == 3000.0
+
+
 def test_parse_swapusage_converts_gigabytes_to_megabytes() -> None:
     text = """vm.swapusage: total = 2048.00M  used = 12.50M  free = 2035.50M (encrypted)
 vm.swapusage: total = 2.00G  used = 1.50G  free = 0.50G (encrypted)
