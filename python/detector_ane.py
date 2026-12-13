@@ -10,6 +10,8 @@ import requests
 from PIL import Image
 from ultralytics import YOLO
 
+from edge.edge_sensor.perception.one_euro import OneEuroFilter
+
 # --- CONFIGURACIÓN ---
 IP_PC = "192.168.100.14"  # IP de la PC con Windows
 ALERTA_URL = f"http://{IP_PC}:5080/api/vision-alert"
@@ -19,6 +21,10 @@ UMBRAL = 0.55
 CLASES = {0: "persona", 15: "gato", 16: "perro"}  # índices COCO
 MIN_PUNTOS = 5  # trazos más cortos se descartan
 SOLTAR_FRAMES = 8  # frames seguidos sin gesto para cerrar el trazo
+INICIO_FRAMES = 3  # frames seguidos con gesto para abrir un trazo (evita falsos positivos)
+RECORTE_EXTREMOS = 2  # puntos que se quitan al inicio y al final (el dedo se estira/encoge)
+PUNTOS_ENVIO = 32  # el trazo se remuestrea a N puntos equiespaciados antes de enviarlo
+SUAVIZADO = {"min_cutoff": 1.5, "beta": 0.01}  # One Euro sobre la punta del índice (px)
 BASE = Path(__file__).parent
 # ---------------------
 
@@ -31,20 +37,11 @@ def cargar(pt):
     return ct.models.MLModel(str(ml), compute_units=ct.ComputeUnit.CPU_AND_NE)
 
 
-modelo = cargar("yolov8n.pt")  # alertas por objeto
-hands = mp.solutions.hands.Hands(max_num_hands=1, min_detection_confidence=0.6, min_tracking_confidence=0.5)
-
-cap = cv2.VideoCapture(0)
-if not cap.isOpened():
-    raise SystemExit("Cámara no disponible (revisa permisos de cámara de la Terminal)")
-ultimo_aviso = 0
-
-
 def a_imagen(frame):
     return Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB)).resize((640, 640))
 
 
-def detectar(frame):
+def detectar(modelo, frame):
     """Devuelve [(x1, y1, x2, y2, etiqueta, confianza)] en píxeles, una clase por caja."""
     h, w = frame.shape[:2]
     out = modelo.predict({"image": a_imagen(frame)})
@@ -60,7 +57,7 @@ def detectar(frame):
     return res
 
 
-def dedo_indice(frame):
+def dedo_indice(hands, frame):
     """(x, y) en px de la punta del índice si solo el índice está extendido, o None."""
     h, w = frame.shape[:2]
     res = hands.process(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
@@ -93,12 +90,29 @@ def enviar_alerta(objeto, confianza):
 def pedir_figura(puntos, w, h, panel):
     """Envía el trazo al LLM; el resultado se guarda en el panel."""
     try:
-        res = requests.post(FIGURA_URL, json={"puntos": puntos, "ancho": w, "alto": h}, timeout=10)
+        res = requests.post(FIGURA_URL, json={"puntos": puntos, "ancho": w, "alto": h}, timeout=30)
         panel["figura"] = res.json() if res.status_code == 200 else None
     except Exception as e:
         print(f"[Error de red figura]: {e}")
         panel["figura"] = None
     panel["texto"] = panel["figura"]["figura"] if panel["figura"] else "sin respuesta"
+
+
+def preparar_trazo(trazo, n=PUNTOS_ENVIO, recorte=RECORTE_EXTREMOS):
+    """Limpia el trazo para el LLM: quita los extremos (el dedo se estira o se encoge
+    y deja un gancho), elimina puntos repetidos y remuestrea a n puntos equiespaciados
+    por longitud de arco, así la densidad no depende de la velocidad ni de los FPS."""
+    pts = np.asarray(trazo, float)
+    if len(pts) > 2 * recorte + 1:
+        pts = pts[recorte:len(pts) - recorte]
+    paso = np.hypot(*np.diff(pts, axis=0).T)
+    pts = np.vstack([pts[:1], pts[1:][paso > 0.5]])
+    if len(pts) < 2:
+        return pts.round().astype(int).tolist()
+    s = np.concatenate([[0.0], np.cumsum(np.hypot(*np.diff(pts, axis=0).T))])
+    t = np.linspace(0.0, s[-1], n)
+    res = np.column_stack([np.interp(t, s, pts[:, 0]), np.interp(t, s, pts[:, 1])])
+    return res.round().astype(int).tolist()
 
 
 def dibujar_panel(panel, w, h):
@@ -120,59 +134,105 @@ def nuevo_panel():
     return {"crudo": [], "figura": None, "texto": "listo"}
 
 
-print("Cámara iniciada. Apunta con el índice para dibujar. 'c' limpia el panel, 'q' sale.")
+class Trazador:
+    """Convierte la punta del índice cuadro a cuadro en trazos.
 
-panel = nuevo_panel()
-trazo, dibujando, sin_gesto, fallos = [], False, 0, 0
-while True:
-    ret, frame = cap.read()
-    if not ret:
-        fallos += 1
-        if fallos > 30:
-            print("No se pudo acceder a la cámara.")
+    paso(p, t) recibe (x, y) o None y devuelve el trazo terminado cuando se cierra,
+    o None. Un trazo se abre tras INICIO_FRAMES detecciones seguidas y se cierra
+    tras SOLTAR_FRAMES sin gesto; la punta se suaviza con One Euro."""
+
+    def __init__(self):
+        self.filtro = OneEuroFilter(**SUAVIZADO)
+        self.reiniciar()
+
+    def reiniciar(self):
+        self.filtro.reset()
+        self.trazo, self.dibujando, self.sin_gesto, self.racha = [], False, 0, 0
+
+    def paso(self, p, t):
+        if p is None:
+            self.racha = 0
+            if not self.dibujando:
+                self.trazo = []
+                self.filtro.reset()
+                return None
+            self.sin_gesto += 1
+            if self.sin_gesto < SOLTAR_FRAMES:  # tolera parpadeos de MediaPipe
+                return None
+            listo = self.trazo
+            self.reiniciar()
+            return listo if len(listo) >= MIN_PUNTOS + 2 * RECORTE_EXTREMOS else None
+        self.sin_gesto = 0
+        self.racha += 1
+        x, y = self.filtro(np.array(p, float), t)
+        self.trazo.append([float(x), float(y)])
+        if self.racha >= INICIO_FRAMES:
+            self.dibujando = True
+        return None
+
+
+def main():
+    modelo = cargar("yolov8n.pt")  # alertas por objeto
+    hands = mp.solutions.hands.Hands(max_num_hands=1, min_detection_confidence=0.6,
+                                     min_tracking_confidence=0.5)
+    cap = cv2.VideoCapture(0)
+    if not cap.isOpened():
+        raise SystemExit("Cámara no disponible (revisa permisos de cámara de la Terminal)")
+
+    print("Cámara iniciada. Apunta con el índice para dibujar. 'c' limpia el panel, 'q' sale.")
+    panel, trazador, ultimo_aviso, fallos = nuevo_panel(), Trazador(), 0, 0
+    while True:
+        ret, frame = cap.read()
+        if not ret:
+            fallos += 1
+            if fallos > 30:
+                print("No se pudo acceder a la cámara.")
+                break
+            continue
+        fallos = 0
+        frame = cv2.flip(frame, 1)  # espejo: el trazo sigue a la mano
+        h, w = frame.shape[:2]
+        ahora = time.time()
+
+        # Alertas por objeto (persona/gato/perro)
+        dets = detectar(modelo, frame)
+        for x1, y1, x2, y2, etiqueta, conf in dets:
+            cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
+            cv2.putText(frame, f"{etiqueta} {conf:.0%} [ANE]", (x1, max(y1 - 10, 15)),
+                        cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
+        if dets and ahora - ultimo_aviso > COOLDOWN_SEGUNDOS:
+            ultimo_aviso = ahora
+            mejor = max(dets, key=lambda d: d[5])
+            threading.Thread(target=enviar_alerta, args=(mejor[4], mejor[5]), daemon=True).start()
+
+        # Trazo con la punta del índice (no se abre otro mientras se espera la respuesta)
+        p = dedo_indice(hands, frame)
+        if p is not None:
+            cv2.circle(frame, (int(p[0]), int(p[1])), 8, (0, 0, 255), -1)
+        if panel["texto"] != "enviando":
+            antes = trazador.dibujando
+            listo = trazador.paso(p, ahora)
+            if trazador.dibujando and not antes:
+                panel = nuevo_panel()
+                panel["texto"] = "dibujando"
+            if trazador.dibujando:
+                panel["crudo"] = [[int(x), int(y)] for x, y in trazador.trazo]
+            if listo:
+                puntos = preparar_trazo(listo)
+                panel["crudo"], panel["texto"] = puntos, "enviando"
+                threading.Thread(target=pedir_figura, args=(puntos, w, h, panel), daemon=True).start()
+
+        cv2.imshow("ANE Vision", np.hstack([frame, dibujar_panel(panel, w, h)]))
+        tecla = cv2.waitKey(1) & 0xFF
+        if tecla == ord("q"):
             break
-        continue
-    fallos = 0
-    frame = cv2.flip(frame, 1)  # espejo: el trazo sigue a la mano
-    h, w = frame.shape[:2]
-
-    # Alertas por objeto (persona/gato/perro)
-    dets = detectar(frame)
-    for x1, y1, x2, y2, etiqueta, conf in dets:
-        cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-        cv2.putText(frame, f"{etiqueta} {conf:.0%} [ANE]", (x1, max(y1 - 10, 15)),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
-    ahora = time.time()
-    if dets and ahora - ultimo_aviso > COOLDOWN_SEGUNDOS:
-        ultimo_aviso = ahora
-        mejor = max(dets, key=lambda d: d[5])
-        threading.Thread(target=enviar_alerta, args=(mejor[4], mejor[5]), daemon=True).start()
-
-    # Trazo con la punta del índice
-    p = dedo_indice(frame)
-    if p is not None:
-        cv2.circle(frame, (int(p[0]), int(p[1])), 8, (0, 0, 255), -1)
-        sin_gesto = 0
-        if not dibujando and panel["texto"] != "enviando":
-            dibujando, trazo = True, []
+        if tecla == ord("c"):
+            trazador.reiniciar()
             panel = nuevo_panel()
-            panel["crudo"], panel["texto"] = trazo, "dibujando"
-        if dibujando:
-            trazo.append([int(p[0]), int(p[1])])
-    elif dibujando:
-        sin_gesto += 1
-        if sin_gesto >= SOLTAR_FRAMES:  # tolera parpadeos de MediaPipe
-            dibujando = False
-            if len(trazo) >= MIN_PUNTOS:
-                panel["texto"] = "enviando"
-                threading.Thread(target=pedir_figura, args=(list(trazo), w, h, panel), daemon=True).start()
 
-    cv2.imshow("ANE Vision", np.hstack([frame, dibujar_panel(panel, w, h)]))
-    tecla = cv2.waitKey(1) & 0xFF
-    if tecla == ord("q"):
-        break
-    if tecla == ord("c"):
-        trazo, dibujando, panel = [], False, nuevo_panel()
+    cap.release()
+    cv2.destroyAllWindows()
 
-cap.release()
-cv2.destroyAllWindows()
+
+if __name__ == "__main__":
+    main()
