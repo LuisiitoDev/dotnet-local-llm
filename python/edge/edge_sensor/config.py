@@ -11,12 +11,16 @@ import yaml
 
 from edge.edge_sensor.fsm import FsmParams
 from edge.edge_sensor.gestures import GestureParams
+from edge.edge_sensor.live import LiveParams
+from edge.edge_sensor.pipeline import PerceptionParams
 
 
 @dataclass(frozen=True)
 class EdgeConfig:
     gestures: GestureParams
     fsm: FsmParams
+    perception: PerceptionParams = PerceptionParams()  # noqa: RUF009 (frozen, spec US-05)
+    live: LiveParams = LiveParams()  # noqa: RUF009 (frozen, spec US-05)
 
 
 def _build(section: str, raw: dict[str, Any], cls: type[Any]) -> Any:
@@ -52,8 +56,10 @@ def load_edge_config(path: Path | None = None) -> EdgeConfig:
 
     gestures = _build("gestures", raw, GestureParams)
     fsm = _build("fsm", raw, FsmParams)
+    perception = _build("perception", raw, PerceptionParams)
+    live = _build("live", raw, LiveParams)
     if fsm.enter <= fsm.leave:
         raise ValueError("fsm.enter must be greater than fsm.leave")
     if fsm.min_hold_ratio > 1:
         raise ValueError("fsm.min_hold_ratio must be at most 1")
-    return EdgeConfig(gestures=gestures, fsm=fsm)
+    return EdgeConfig(gestures=gestures, fsm=fsm, perception=perception, live=live)

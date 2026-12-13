@@ -17,3 +17,14 @@ fsm:
   hold_arms_crossed_s: 1.0       # seconds, hold time before an arms_crossed confirms
   min_hold_ratio: 0.8            # ratio, share of hold frames at or above enter (0 to 1)
   cooldown_s: 2.0                # seconds, cooldown after a confirmation
+perception:
+  person_conf: 0.4               # score, person box kept at or above this (pose_yolo conf_thres)
+  one_euro_min_cutoff: 1.0       # Hz, One Euro minimum cutoff (DESIGN.md › Perception)
+  one_euro_beta: 0.005           # speed coefficient, One Euro beta (DESIGN.md › Perception)
+  one_euro_d_cutoff: 1.0         # Hz, One Euro derivative cutoff (DESIGN.md › Perception)
+  one_euro_reset_after_s: 0.5    # seconds without a person before the smoother resets (US-05 pipeline)
+live:
+  width: 1280                    # pixels, camera capture width request (US-05 live)
+  height: 720                    # pixels, camera capture height request (US-05 live)
+  fps: 30                        # frames per second, camera request (DESIGN.md › Perception)
+  infer_every: 2                 # frames, submit every Nth frame to the detector (15 inferences/s)
