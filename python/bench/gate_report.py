@@ -1,16 +1,18 @@
 """Phase-1 gate report: reads one session's event file (JSON Lines) and frame log (CSV).
 
-This slice holds the shared names, the two input loaders and `evaluate`. The CLI is
-added in a later slice. Standard library only; reads files and writes nothing.
+Holds the shared names, the two input loaders, `evaluate` and the CLI.
+Standard library only; reads the two files and writes nothing.
 """
 
 from __future__ import annotations
 
+import argparse
 import csv
 import dataclasses
 import itertools
 import json
 import math
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -200,3 +202,81 @@ def evaluate(
         max_score=max_score,
         aborted=aborted,
     )
+
+
+def _line(number: int, ok: bool, text: str) -> str:
+    return f"criterion {number}: {'PASS' if ok else 'FAIL'} {text}"
+
+
+def _criterion_lines(
+    r: SessionResult, attempts: int, min_confirmed: int, max_p95: float
+) -> list[str]:
+    if r.session == "idle":
+        return [
+            _line(
+                2,
+                r.verdict == "PASS",
+                f"events={sum(r.events.values())} duration_s={r.duration_s:.1f}",
+            )
+        ]
+    target = r.gesture if r.session == "hold" else r.session
+    n = r.events[target or ""]
+    others = sum(v for g, v in r.events.items() if g != target)
+    if r.session == "hold":
+        return [
+            _line(
+                3,
+                n == attempts and not others,
+                f"events={n} expected={attempts} others={others}",
+            )
+        ]
+    ok1 = min_confirmed <= n <= attempts and not others
+    ok4 = r.p95_ms is not None and r.p95_ms <= max_p95
+    return [
+        _line(1, ok1, f"events={n} min={min_confirmed} max={attempts} others={others}"),
+        _line(4, ok4, f"p50_ms={r.p50_ms} p95_ms={r.p95_ms} max={max_p95:g}"),
+    ]
+
+
+def main(argv: list[str] | None = None) -> int:
+    p = argparse.ArgumentParser(prog="python -m bench.gate_report", description=__doc__)
+    p.add_argument("--session", required=True, choices=SESSIONS)
+    p.add_argument("--gesture", choices=GESTURES)
+    p.add_argument("--events", required=True, type=Path)
+    p.add_argument("--frames", required=True, type=Path)
+    p.add_argument("--attempts", type=int)
+    p.add_argument("--min-confirmed", type=int, default=19)
+    p.add_argument("--min-idle-s", type=float, default=600.0)
+    p.add_argument("--max-p95-ms", type=float, default=1700.0)
+    args = p.parse_args(argv)
+    if args.session == "hold" and args.gesture is None:
+        print("error: --gesture is required for --session hold", file=sys.stderr)
+        return 2
+    attempts = (
+        args.attempts
+        if args.attempts is not None
+        else (5 if args.session == "hold" else 20)
+    )
+    try:
+        events = load_jsonl(args.events)
+        frames = load_frames(args.frames)
+    except ReportInputError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
+    r = evaluate(
+        args.session, args.gesture, events, frames, attempts,
+        args.min_confirmed, args.min_idle_s, args.max_p95_ms,
+    )  # fmt: skip
+    for line in _criterion_lines(r, attempts, args.min_confirmed, args.max_p95_ms):
+        print(line)
+    print("max_score " + " ".join(f"{g}={r.max_score[g]:.3f}" for g in GESTURES))
+    print("aborted " + " ".join(f"{g}={r.aborted[g]}" for g in GESTURES))
+    print(f"fps {r.fps:.1f} duration_s {r.duration_s:.1f}")
+    for reason in r.reasons:
+        print(f"reason: {reason}")
+    print(json.dumps(dataclasses.asdict(r)))
+    return 0 if r.verdict == "PASS" else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

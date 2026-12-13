@@ -52,6 +52,12 @@ def write(tmp_path, gestures, lats=None, seconds=100.0, rows=None):
     return ev, fr
 
 
+def run(session, ev, fr, *extra):
+    return gr.main(
+        ["--session", session, "--events", str(ev), "--frames", str(fr), *extra]
+    )
+
+
 def test_load_happy_path(tmp_path):
     ev, fr = write(tmp_path, ["wave", "hand_raised"], lats=[1550, 1600])
 
@@ -244,3 +250,60 @@ def test_aborted_and_max_score(tmp_path):
     r = result("wave", ev, fr)
     assert r.aborted == {"wave": 1, "hand_raised": 0, "arms_crossed": 1}
     assert r.max_score == {"wave": 0.9, "hand_raised": 0.2, "arms_crossed": 0.7}
+
+
+def test_cli_wave_pass_output(tmp_path, capsys):
+    ev, fr = write(tmp_path, ["wave"] * 20)
+    assert run("wave", ev, fr) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("criterion 1: PASS")
+    assert out[1].startswith("criterion 4: PASS")
+    assert out[2].startswith("max_score ") and out[3].startswith("aborted ")
+    assert out[4].startswith("fps ")
+    data = json.loads(out[-1])
+    assert data["verdict"] == "PASS" and data["events"]["wave"] == 20
+    assert data["p95_ms"] == 1550 and abs(data["fps"] - 10.0) < 0.01
+
+
+def test_cli_fail_exits_1(tmp_path, capsys):
+    ev, fr = write(tmp_path, ["wave"] * 18)
+    assert run("wave", ev, fr) == 1
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("criterion 1: FAIL")
+    assert json.loads(out[-1])["verdict"] == "FAIL"
+
+
+def test_cli_hold_requires_gesture_and_default_attempts(tmp_path, capsys):
+    ev, fr = write(tmp_path, ["wave"] * 5)
+    assert run("hold", ev, fr) == 2
+    assert len(capsys.readouterr().err.splitlines()) == 1
+    assert run("hold", ev, fr, "--gesture", "wave") == 0
+    assert "criterion 3: PASS" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize(
+    ("case", "where"),
+    [
+        ("json", "events.jsonl:3"),
+        ("no_gesture", "events.jsonl:1"),
+        ("no_event_id", "events.jsonl:1"),
+        ("missing_t", "frames.csv:1"),
+        ("score", "frames.csv:3"),
+        ("pending", "frames.csv:4"),
+        ("latency", "frames.csv:12"),
+        ("no_rows", "frames.csv:1"),
+        ("missing", "gone.csv:0"),
+    ],
+)
+def test_cli_input_errors_exit_2(tmp_path, capsys, case, where):
+    ev, fr, _, _ = bad(tmp_path, case)
+    assert run("wave", ev, fr) == 2
+    captured = capsys.readouterr()
+    assert where in captured.err and len(captured.err.splitlines()) == 1
+    assert captured.out == ""
+
+
+def test_cli_missing_events_file(tmp_path, capsys):
+    _, fr = write(tmp_path, [])
+    assert run("wave", tmp_path / "none.jsonl", fr) == 2
+    assert "none.jsonl:0" in capsys.readouterr().err
