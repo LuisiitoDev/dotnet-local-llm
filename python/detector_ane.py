@@ -18,6 +18,7 @@ COOLDOWN_SEGUNDOS = 15
 UMBRAL = 0.55
 CLASES = {0: "persona", 15: "gato", 16: "perro"}  # índices COCO
 MIN_PUNTOS = 5  # trazos más cortos se descartan
+SOLTAR_FRAMES = 8  # frames seguidos sin gesto para cerrar el trazo
 BASE = Path(__file__).parent
 # ---------------------
 
@@ -122,7 +123,7 @@ def nuevo_panel():
 print("Cámara iniciada. Apunta con el índice para dibujar. 'c' limpia el panel, 'q' sale.")
 
 panel = nuevo_panel()
-trazo, activo_prev, fallos = [], False, 0
+trazo, dibujando, sin_gesto, fallos = [], False, 0, 0
 while True:
     ret, frame = cap.read()
     if not ret:
@@ -132,6 +133,7 @@ while True:
             break
         continue
     fallos = 0
+    frame = cv2.flip(frame, 1)  # espejo: el trazo sigue a la mano
     h, w = frame.shape[:2]
 
     # Alertas por objeto (persona/gato/perro)
@@ -146,27 +148,31 @@ while True:
         mejor = max(dets, key=lambda d: d[5])
         threading.Thread(target=enviar_alerta, args=(mejor[4], mejor[5]), daemon=True).start()
 
-    # Trazo con la mano derecha
+    # Trazo con la punta del índice
     p = dedo_indice(frame)
-    activo = p is not None
-    if activo:
-        if not activo_prev:
-            trazo = []
+    if p is not None:
+        cv2.circle(frame, (int(p[0]), int(p[1])), 8, (0, 0, 255), -1)
+        sin_gesto = 0
+        if not dibujando and panel["texto"] != "enviando":
+            dibujando, trazo = True, []
             panel = nuevo_panel()
-            panel["crudo"] = trazo
-            panel["texto"] = "dibujando"
-        trazo.append([int(p[0]), int(p[1])])
-    elif activo_prev and len(trazo) >= MIN_PUNTOS:
-        panel["texto"] = "enviando"
-        threading.Thread(target=pedir_figura, args=(list(trazo), w, h, panel), daemon=True).start()
-    activo_prev = activo
+            panel["crudo"], panel["texto"] = trazo, "dibujando"
+        if dibujando:
+            trazo.append([int(p[0]), int(p[1])])
+    elif dibujando:
+        sin_gesto += 1
+        if sin_gesto >= SOLTAR_FRAMES:  # tolera parpadeos de MediaPipe
+            dibujando = False
+            if len(trazo) >= MIN_PUNTOS:
+                panel["texto"] = "enviando"
+                threading.Thread(target=pedir_figura, args=(list(trazo), w, h, panel), daemon=True).start()
 
     cv2.imshow("ANE Vision", np.hstack([frame, dibujar_panel(panel, w, h)]))
     tecla = cv2.waitKey(1) & 0xFF
     if tecla == ord("q"):
         break
     if tecla == ord("c"):
-        trazo, panel = [], nuevo_panel()
+        trazo, dibujando, panel = [], False, nuevo_panel()
 
 cap.release()
 cv2.destroyAllWindows()
