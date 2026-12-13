@@ -1,7 +1,9 @@
 using EdgeBrain;
 using EdgeBrain.Agent;
 using EdgeBrain.Features.Health;
+using EdgeBrain.Features.Figure;
 using EdgeBrain.Features.Inference;
+using EdgeBrain.Features.VisionAlert;
 using Microsoft.AspNetCore.HttpLogging;
 
 var builder = WebApplication.CreateSlimBuilder(args);
@@ -38,6 +40,8 @@ var app = builder.Build();
 app.UseHttpLogging();
 app.MapHealth();
 app.MapInference();
+app.MapVisionAlert();
+app.MapFigure();
 
 app.Run();
 

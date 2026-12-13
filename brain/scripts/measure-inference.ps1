@@ -2,7 +2,7 @@
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '../..')).Path
 $config = (Get-Content -Raw -LiteralPath (Join-Path $root 'config/brain.json') | ConvertFrom-Json).Brain
-$brain = $config.BrainUrl.TrimEnd('/')
+$brain = $config.BrainUrl.TrimEnd('/') -replace '0\.0\.0\.0', '127.0.0.1'
 $llama = "http://$($config.LlamaHost):$($config.LlamaPort)"
 
 Write-Host "== Health"
