@@ -130,16 +130,57 @@ def envolver(texto, fuente, ancho):
     return lineas + [actual] if actual else lineas
 
 
-def caja_figura(panel):
-    """(x1, y1, x2, y2) de la figura detectada (o del trazo crudo), o None."""
-    f = panel["figura"] or {}
-    if f.get("figura") == "circulo" and f.get("centro") and f.get("radio"):
-        (cx, cy), r = f["centro"], f["radio"]
-        return cx - r, cy - r, cx + r, cy + r
-    pts = f.get("vertices") or panel["crudo"]
-    if not pts:
+def figura_limpia(f, crudo):
+    """Versión perfecta de la figura detectada, en las coordenadas del trazo.
+
+    Devuelve (puntos Nx2, cerrada) o None (desconocida, sin trazo o tipo no soportado).
+    El círculo usa centro/radio de la PC y el cuadrado/rectángulo sus vértices; el
+    triángulo (la PC no manda vértices) es el triángulo mínimo que encierra el trazo
+    y la línea une los extremos del trazo."""
+    if not f or len(crudo) < 2:
         return None
-    a = np.asarray(pts, float)
+    tipo, pts = f.get("figura"), np.asarray(crudo, np.float32)
+    if tipo == "circulo":
+        if f.get("centro") and f.get("radio"):
+            (cx, cy), r = f["centro"], float(f["radio"])
+        else:
+            (cx, cy), r = cv2.minEnclosingCircle(pts)
+        a = np.linspace(0, 2 * np.pi, 72, endpoint=False)
+        return np.column_stack([cx + r * np.cos(a), cy + r * np.sin(a)]), True
+    if tipo in ("cuadrado", "rectangulo"):
+        v = f.get("vertices") or cv2.boxPoints(cv2.minAreaRect(pts))
+        return np.asarray(v, float), True
+    if tipo == "triangulo":
+        v = f.get("vertices") or cv2.minEnclosingTriangle(pts.reshape(-1, 1, 2))[1]
+        return np.asarray(v, float).reshape(-1, 2), True
+    if tipo == "linea":
+        return pts[[0, -1]].astype(float), False
+    return None
+
+
+def a_la_par(trazo, limpia, w, h, sep=40):
+    """Coloca la figura limpia junto al trazo (a la derecha, o a la izquierda si no
+    cabe), mismo tamaño. Si no cabe a ningún lado, escala el par para que entre en el
+    panel. Devuelve (trazo, limpia) ya colocados."""
+    x1, x2 = trazo[:, 0].min(), trazo[:, 0].max()
+    lx1, lx2 = limpia[:, 0].min(), limpia[:, 0].max()
+    for dx in (x2 + sep - lx1, x1 - sep - lx2):
+        if lx1 + dx >= 10 and lx2 + dx <= w - 10:
+            return trazo, limpia + [dx, 0]
+    limpia = limpia + [x2 + sep - lx1, 0]
+    todo = np.vstack([trazo, limpia])
+    mn, tam = todo.min(axis=0), np.ptp(todo, axis=0) + 1e-6
+    k = min(1.0, (w - 20) / tam[0], (h - 120) / tam[1])
+    off = np.array([(w - k * tam[0]) / 2, 45 + (h - 120 - k * tam[1]) / 2])
+    return (trazo - mn) * k + off, (limpia - mn) * k + off
+
+
+def caja(*conjuntos):
+    """(x1, y1, x2, y2) que encierra todos los conjuntos de puntos, o None."""
+    validos = [np.asarray(c, float) for c in conjuntos if len(c)]
+    if not validos:
+        return None
+    a = np.vstack(validos)
     return a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()
 
 
@@ -178,18 +219,20 @@ def dibujar_mensaje(lienzo, mensaje, caja):
 
 def dibujar_panel(panel, w, h):
     lienzo = np.zeros((h, w, 3), np.uint8)
-    if len(panel["crudo"]) > 1:
-        cv2.polylines(lienzo, [np.array(panel["crudo"], np.int32)], False, (0, 255, 0), 2)
-    f = panel["figura"]
+    trazo, f = np.asarray(panel["crudo"], float).reshape(-1, 2), panel["figura"]
+    limpia = figura_limpia(f, trazo)
+    if limpia is not None:  # el trazo del usuario y la figura perfecta, uno al lado del otro
+        trazo, puntos = a_la_par(trazo, limpia[0], w, h)
+        limpia = (puntos, limpia[1])
+        cv2.polylines(lienzo, [puntos.round().astype(np.int32)], limpia[1], (255, 128, 0), 2,
+                      cv2.LINE_AA)
+    if len(trazo) > 1:
+        cv2.polylines(lienzo, [trazo.round().astype(np.int32)], False, (0, 255, 0), 2, cv2.LINE_AA)
     if f:
-        if f.get("figura") == "circulo" and f.get("centro") and f.get("radio"):
-            cv2.circle(lienzo, tuple(map(int, f["centro"])), int(f["radio"]), (255, 128, 0), 2)
-        elif f.get("vertices"):
-            cv2.polylines(lienzo, [np.array(f["vertices"], np.int32)], f.get("figura") != "linea",
-                          (255, 128, 0), 2)
         mensaje = f.get("mensaje")
         if isinstance(mensaje, str) and mensaje.strip():
-            dibujar_mensaje(lienzo, mensaje.strip(), caja_figura(panel))
+            par = caja(trazo, limpia[0] if limpia is not None else [])
+            dibujar_mensaje(lienzo, mensaje.strip(), par)
     cv2.putText(lienzo, panel["texto"], (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
     return lienzo
 
