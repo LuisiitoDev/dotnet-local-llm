@@ -7,7 +7,7 @@ import cv2
 import mediapipe as mp
 import numpy as np
 import requests
-from PIL import Image
+from PIL import Image, ImageDraw, ImageFont
 from ultralytics import YOLO
 
 from edge.edge_sensor.perception.one_euro import OneEuroFilter
@@ -25,6 +25,8 @@ INICIO_FRAMES = 3  # frames seguidos con gesto para abrir un trazo (evita falsos
 RECORTE_EXTREMOS = 2  # puntos que se quitan al inicio y al final (el dedo se estira/encoge)
 PUNTOS_ENVIO = 32  # el trazo se remuestrea a N puntos equiespaciados antes de enviarlo
 SUAVIZADO = {"min_cutoff": 1.5, "beta": 0.01}  # One Euro sobre la punta del índice (px)
+TAM_MENSAJE = 22  # px del mensaje de Gemma (cv2.putText no dibuja acentos ni ñ)
+FUENTE_MENSAJE = "Arial.ttf"  # Pillow la busca en las carpetas de fuentes del sistema
 BASE = Path(__file__).parent
 # ---------------------
 
@@ -115,6 +117,65 @@ def preparar_trazo(trazo, n=PUNTOS_ENVIO, recorte=RECORTE_EXTREMOS):
     return res.round().astype(int).tolist()
 
 
+def envolver(texto, fuente, ancho):
+    """Parte el texto en líneas que caben en `ancho` px (por palabras)."""
+    lineas, actual = [], ""
+    for palabra in texto.split():
+        prueba = f"{actual} {palabra}".strip()
+        if actual and fuente.getlength(prueba) > ancho:
+            lineas.append(actual)
+            actual = palabra
+        else:
+            actual = prueba
+    return lineas + [actual] if actual else lineas
+
+
+def caja_figura(panel):
+    """(x1, y1, x2, y2) de la figura detectada (o del trazo crudo), o None."""
+    f = panel["figura"] or {}
+    if f.get("figura") == "circulo" and f.get("centro") and f.get("radio"):
+        (cx, cy), r = f["centro"], f["radio"]
+        return cx - r, cy - r, cx + r, cy + r
+    pts = f.get("vertices") or panel["crudo"]
+    if not pts:
+        return None
+    a = np.asarray(pts, float)
+    return a[:, 0].min(), a[:, 1].min(), a[:, 0].max(), a[:, 1].max()
+
+
+def cargar_fuente():
+    """Fuente TrueType con acentos; la de Pillow por defecto no tiene á, ñ, ¿."""
+    try:
+        return ImageFont.truetype(FUENTE_MENSAJE, TAM_MENSAJE)
+    except OSError:
+        return ImageFont.load_default(size=TAM_MENSAJE)
+
+
+FUENTE = cargar_fuente()
+
+
+def dibujar_mensaje(lienzo, mensaje, caja):
+    """Escribe el mensaje centrado bajo la figura; si no cabe debajo, va encima."""
+    h, w = lienzo.shape[:2]
+    fuente = FUENTE
+    lineas = envolver(mensaje, fuente, w - 20)
+    alto_linea = TAM_MENSAJE + 6
+    alto = alto_linea * len(lineas)
+    x1, y1, x2, y2 = caja or (0, 0, w, h / 2)
+    y = y2 + 12
+    if y + alto > h - 10:
+        y = y1 - 12 - alto
+    y = int(min(max(y, 45), h - 10 - alto))  # 45: debajo del texto de estado
+    img = Image.fromarray(lienzo)
+    draw = ImageDraw.Draw(img)
+    for linea in lineas:
+        lw = fuente.getlength(linea)
+        x = int(min(max((x1 + x2) / 2 - lw / 2, 10), w - 10 - lw))
+        draw.text((x, y), linea, font=fuente, fill=(255, 255, 255))
+        y += alto_linea
+    lienzo[:] = np.asarray(img)
+
+
 def dibujar_panel(panel, w, h):
     lienzo = np.zeros((h, w, 3), np.uint8)
     if len(panel["crudo"]) > 1:
@@ -126,6 +187,9 @@ def dibujar_panel(panel, w, h):
         elif f.get("vertices"):
             cv2.polylines(lienzo, [np.array(f["vertices"], np.int32)], f.get("figura") != "linea",
                           (255, 128, 0), 2)
+        mensaje = f.get("mensaje")
+        if isinstance(mensaje, str) and mensaje.strip():
+            dibujar_mensaje(lienzo, mensaje.strip(), caja_figura(panel))
     cv2.putText(lienzo, panel["texto"], (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
     return lienzo
 
