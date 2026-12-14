@@ -66,6 +66,24 @@ public sealed class FigureTests
     }
 
     [Fact]
+    public async Task ResponseIncludesPromptAndTimings()
+    {
+        var (status, body) = await PostAsync(new FakeChatClient { ReplyText = "Detecto un círculo de radio 100" });
+
+        Assert.Equal(HttpStatusCode.OK, status);
+        using var document = System.Text.Json.JsonDocument.Parse(body);
+        var root = document.RootElement;
+        Assert.Equal("circulo", root.GetProperty("figura").GetString());
+        Assert.Contains("Datos:", root.GetProperty("prompt").GetString());
+        var tiempos = root.GetProperty("tiempos");
+        var reglas = tiempos.GetProperty("reglas_ms").GetDouble();
+        var gemma = tiempos.GetProperty("gemma_ms").GetDouble();
+        var total = tiempos.GetProperty("total_ms").GetDouble();
+        Assert.True(reglas >= 0 && gemma >= 0);
+        Assert.True(total >= reglas + gemma - 1);
+    }
+
+    [Fact]
     public async Task ModelFailureKeepsShapeAndMensajeNull()
     {
         var (status, body) = await PostAsync(new FakeChatClient { ThrowOnCall = new HttpRequestException("down") });

@@ -1,4 +1,6 @@
+using System.Diagnostics;
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.Http.HttpResults;
 
@@ -6,12 +8,19 @@ namespace EdgeBrain.Features.Figure;
 
 public sealed record FigureRequest(double[][]? Puntos, double Ancho, double Alto);
 
+public sealed record FigureTimings(
+    [property: JsonPropertyName("reglas_ms")] double ReglasMs,
+    [property: JsonPropertyName("gemma_ms")] double GemmaMs,
+    [property: JsonPropertyName("total_ms")] double TotalMs);
+
 public sealed record FigureResponse(
     string Figura,
     double[]? Centro,
     double? Radio,
     double[][]? Vertices,
-    string? Mensaje = null);
+    string? Mensaje = null,
+    string? Prompt = null,
+    FigureTimings? Tiempos = null);
 
 public static class FigureEndpoint
 {
@@ -30,6 +39,7 @@ public static class FigureEndpoint
         AIAgent agent,
         CancellationToken ct)
     {
+        var total = Stopwatch.StartNew();
         var points = request?.Puntos;
         if (points is null || points.Length < 2 || !points.All(IsFinitePair))
         {
@@ -50,26 +60,38 @@ public static class FigureEndpoint
             return TypedResults.Problem("Ancho and alto must be positive numbers.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        var rules = Stopwatch.StartNew();
         var figure = FigureRules.Describe(FigureRules.Measure(points));
-        var mensaje = await DescribeAsync(agent, figure, ct);
-        return TypedResults.Ok(figure with { Mensaje = mensaje });
+        var rulesMs = rules.Elapsed.TotalMilliseconds;
+
+        var prompt = BuildPrompt(figure);
+        var (mensaje, gemmaMs) = await DescribeAsync(agent, prompt, ct);
+
+        return TypedResults.Ok(figure with
+        {
+            Mensaje = mensaje,
+            Prompt = prompt,
+            Tiempos = new FigureTimings(rulesMs, gemmaMs, total.Elapsed.TotalMilliseconds),
+        });
     }
 
     // The sentence is optional: if the model fails or is slow, the shape is still returned with mensaje null.
-    internal static async Task<string?> DescribeAsync(AIAgent agent, FigureResponse figure, CancellationToken ct)
+    internal static async Task<(string? Mensaje, double ElapsedMs)> DescribeAsync(AIAgent agent, string prompt, CancellationToken ct)
     {
+        var clock = Stopwatch.StartNew();
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
         timeout.CancelAfter(MessageTimeout);
         try
         {
-            var response = await agent.RunAsync(BuildPrompt(figure), cancellationToken: timeout.Token);
+            var response = await agent.RunAsync(prompt, cancellationToken: timeout.Token);
             var text = response.Text?.Trim();
-            return string.IsNullOrWhiteSpace(text) || text.Length > MaxMensajeLength ? null : text;
+            var mensaje = string.IsNullOrWhiteSpace(text) || text.Length > MaxMensajeLength ? null : text;
+            return (mensaje, clock.Elapsed.TotalMilliseconds);
         }
         catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
         {
             // Model output and exception text are neither returned nor logged.
-            return null;
+            return (null, clock.Elapsed.TotalMilliseconds);
         }
     }
 
