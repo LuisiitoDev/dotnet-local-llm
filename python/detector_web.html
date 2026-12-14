@@ -30,6 +30,20 @@
   .der { display: flex; flex-direction: column; min-height: 0; }
   .der h2 { margin: 0 0 8px; }
   #eventos { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+  /* ?story: vista vertical 9:16 para grabar una historia (cámara, dibujo y la última respuesta) */
+  body.story main { height: 100vh; max-width: none; padding: 10px 12px; }
+  body.story .sub, body.story .flujo, body.story .controles, body.story .der h2, body.story #aviso,
+  body.story details, body.story .par { display: none; }
+  body.story h1 { font-size: 17px; margin-bottom: 6px; }
+  body.story .barra { margin-bottom: 8px; }
+  body.story .app { display: flex; flex-direction: column; gap: 8px; }
+  body.story .izq { container-type: normal; gap: 8px; }
+  body.story .vista { width: 100%; }
+  body.story .der { flex: 1; min-height: 0; }
+  body.story #eventos { overflow: hidden; }
+  body.story .evento { padding: 10px; margin-bottom: 8px; }
+  body.story .mensaje { font-size: 16px; }
+  body.story pre { font-size: 11px; max-height: 110px; }
   @media (max-width: 1000px) {
     main { height: auto; }
     .app { grid-template-columns: 1fr; }
@@ -117,6 +131,7 @@
 </main>
 
 <script>
+if (new URLSearchParams(location.search).has("story")) document.body.classList.add("story");
 const $ = (tag, props = {}, ...hijos) => {
   const el = document.createElement(tag);
   Object.assign(el, props);
