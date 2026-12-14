@@ -152,6 +152,7 @@ function tarjeta(ev) {
     chip("round trip", ev.ida_vuelta_ms),
     chip("rules", t.reglas_ms), chip("Gemma", t.gemma_ms), chip("PC total", t.total_ms),
     ev.via === "fallback" ? $("span", { className: "chip", title: ev.aviso_stream || "", textContent: "no streaming (fallback)" }) : null,
+    ev.via === "stream" && ev.aviso_stream ? $("span", { className: "chip", title: ev.aviso_stream, textContent: `PC: ${ev.aviso_stream}` }) : null,
   );
 
   const prompt = ev.prompt || r.prompt;

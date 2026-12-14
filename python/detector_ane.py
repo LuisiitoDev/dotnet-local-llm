@@ -153,10 +153,10 @@ def consultar_gemma(tipo, solicitud, al_token=None, **extra):
                 elif nombre == "done":
                     respuesta = json.loads(datos)
                     break
-                elif nombre == "error":
-                    raise RuntimeError(texto_de(datos, "error", "message", "detail") or "error")
+                elif nombre == "error":  # la PC puede mandar "done" después
+                    ev["aviso_stream"] = texto_de(datos, "reason", "error", "message") or "error"
         if not isinstance(respuesta, dict):
-            raise RuntimeError("the stream ended without a final answer")
+            raise RuntimeError(ev.get("aviso_stream") or "the stream ended without a final answer")
         ev["via"] = "stream"
     except (requests.RequestException, RuntimeError, ValueError) as e:
         ev["aviso_stream"] = f"Streaming failed ({e}); used {url}"
