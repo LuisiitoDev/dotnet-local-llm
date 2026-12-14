@@ -24,9 +24,9 @@ public sealed record FigureResponse(
 
 public static class FigureEndpoint
 {
-    private const int MaxInputPoints = 5000;
-    private const int MaxMensajeLength = 200;
-    private static readonly TimeSpan MessageTimeout = TimeSpan.FromSeconds(6);
+    internal const int MaxInputPoints = 5000;
+    internal const int MaxMensajeLength = 200;
+    internal static readonly TimeSpan MessageTimeout = TimeSpan.FromSeconds(6);
 
     public static IEndpointRouteBuilder MapFigure(this IEndpointRouteBuilder endpoints)
     {
@@ -34,12 +34,9 @@ public static class FigureEndpoint
         return endpoints;
     }
 
-    private static async Task<Results<Ok<FigureResponse>, ProblemHttpResult>> HandleAsync(
-        FigureRequest? request,
-        AIAgent agent,
-        CancellationToken ct)
+    // Shared by the plain and the streaming endpoint. Returns the 4xx problem, or null when the request is valid.
+    internal static ProblemHttpResult? Validate(FigureRequest? request)
     {
-        var total = Stopwatch.StartNew();
         var points = request?.Puntos;
         if (points is null || points.Length < 2 || !points.All(IsFinitePair))
         {
@@ -60,8 +57,22 @@ public static class FigureEndpoint
             return TypedResults.Problem("Ancho and alto must be positive numbers.", statusCode: StatusCodes.Status400BadRequest);
         }
 
+        return null;
+    }
+
+    private static async Task<Results<Ok<FigureResponse>, ProblemHttpResult>> HandleAsync(
+        FigureRequest? request,
+        AIAgent agent,
+        CancellationToken ct)
+    {
+        if (Validate(request) is { } problem)
+        {
+            return problem;
+        }
+
+        var total = Stopwatch.StartNew();
         var rules = Stopwatch.StartNew();
-        var figure = FigureRules.Describe(FigureRules.Measure(points));
+        var figure = FigureRules.Describe(FigureRules.Measure(request!.Puntos!));
         var rulesMs = rules.Elapsed.TotalMilliseconds;
 
         var prompt = BuildPrompt(figure);

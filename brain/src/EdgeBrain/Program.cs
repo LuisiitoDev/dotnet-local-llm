@@ -42,6 +42,7 @@ app.MapHealth();
 app.MapInference();
 app.MapVisionAlert();
 app.MapFigure();
+app.MapFigureStream();
 
 app.Run();
 

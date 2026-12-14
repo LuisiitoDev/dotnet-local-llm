@@ -28,11 +28,23 @@ internal sealed class FakeChatClient : IChatClient
         return Task.FromResult(new ChatResponse(new ChatMessage(ChatRole.Assistant, ReplyText)));
     }
 
-    public IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
+    public async IAsyncEnumerable<ChatResponseUpdate> GetStreamingResponseAsync(
         IEnumerable<ChatMessage> messages,
         ChatOptions? options = null,
-        CancellationToken cancellationToken = default) =>
-        throw new NotSupportedException("Streaming is out of scope for P0-12.");
+        [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        LastMessages = messages.ToArray();
+        LastOptions = options;
+
+        if (ThrowOnCall is not null)
+        {
+            throw ThrowOnCall;
+        }
+
+        var middle = ReplyText.Length / 2;
+        yield return new ChatResponseUpdate(ChatRole.Assistant, ReplyText[..middle]);
+        yield return new ChatResponseUpdate(ChatRole.Assistant, ReplyText[middle..]);
+    }
 
     public object? GetService(Type serviceType, object? serviceKey = null) => null;
 
