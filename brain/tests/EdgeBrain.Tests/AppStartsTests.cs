@@ -7,12 +7,12 @@ namespace EdgeBrain.Tests;
 public sealed class AppStartsTests
 {
     [Fact]
-    public async Task RootReturnsNotFoundWhenNothingIsMapped()
+    public async Task UnmappedPathReturnsNotFound()
     {
         await using var factory = new WebApplicationFactory<Program>();
         using var client = factory.CreateClient();
 
-        var response = await client.GetAsync("/", TestContext.Current.CancellationToken);
+        var response = await client.GetAsync("/nothing-mapped", TestContext.Current.CancellationToken);
 
         Assert.Equal(HttpStatusCode.NotFound, response.StatusCode);
     }
