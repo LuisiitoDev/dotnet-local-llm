@@ -4,9 +4,13 @@ GET /        página (detector_web.html)
 GET /video   cámara + panel de dibujo en MJPEG
 GET /events  Server-Sent Events: "estado" (qué hace ahora) y "figura" (cada trazo
              enviado a la PC con su respuesta); al conectar se reenvían los últimos.
+POST /control  {"accion": "limpiar" | "detener"}; el bucle del detector las recoge con
+             tomar_comandos(). Exige Content-Type application/json para que otra web
+             abierta en el navegador no pueda mandarlas (no hay CORS).
 """
 
 import json
+import queue
 import threading
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -19,6 +23,7 @@ CALIDAD_JPEG = 70
 ESCALA_VIDEO = 0.5  # la vista es cámara + panel lado a lado (2560 px); se reduce
 PING_S = 15
 HTML = Path(__file__).with_name("detector_web.html")
+ACCIONES = {"limpiar", "detener"}
 
 _video = threading.Condition()
 _jpeg, _n_jpeg, _clientes_video = None, 0, 0
@@ -26,6 +31,15 @@ _jpeg, _n_jpeg, _clientes_video = None, 0, 0
 _eventos_cond = threading.Condition()
 _eventos = deque(maxlen=MAX_EVENTOS)  # (id, dict)
 _n_evento, _estado, _n_estado = 0, {"texto": "listo"}, 0
+_comandos = queue.SimpleQueue()
+
+
+def tomar_comandos():
+    """Acciones pedidas desde la página desde la última llamada."""
+    acciones = []
+    while not _comandos.empty():
+        acciones.append(_comandos.get_nowait())
+    return acciones
 
 
 def publicar_frame(img):
@@ -75,6 +89,22 @@ class _Handler(BaseHTTPRequestHandler):
                 self.send_error(404)
         except (BrokenPipeError, ConnectionResetError):
             pass  # el navegador cerró la pestaña
+
+    def do_POST(self):
+        if self.path.split("?")[0] != "/control":
+            return self.send_error(404)
+        if self.headers.get("Content-Type", "").split(";")[0] != "application/json":
+            return self.send_error(415)
+        try:
+            largo = min(int(self.headers.get("Content-Length", 0)), 1024)
+            accion = json.loads(self.rfile.read(largo) or b"{}").get("accion")
+        except (ValueError, AttributeError):
+            accion = None
+        if accion not in ACCIONES:
+            return self.send_error(400, "accion debe ser limpiar o detener")
+        _comandos.put(accion)
+        self.send_response(204)
+        self.end_headers()
 
     def _pagina(self):
         cuerpo = HTML.read_bytes()

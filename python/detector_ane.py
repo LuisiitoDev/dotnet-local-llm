@@ -1,3 +1,4 @@
+import argparse
 import time
 import threading
 from pathlib import Path
@@ -17,7 +18,7 @@ from edge.edge_sensor.perception.one_euro import OneEuroFilter
 IP_PC = "192.168.100.14"  # IP de la PC con Windows
 ALERTA_URL = f"http://{IP_PC}:5080/api/vision-alert"
 FIGURA_URL = f"http://{IP_PC}:5080/api/figure"
-WEB_HOST = "127.0.0.1"  # página en vivo; "0.0.0.0" la abre a la LAN (sin contraseña: muestra la cámara)
+WEB_HOST = "127.0.0.1"  # solo este Mac: la página muestra la cámara y no tiene contraseña
 WEB_PUERTO = 8000
 COOLDOWN_SEGUNDOS = 15
 UMBRAL = 0.55
@@ -293,6 +294,10 @@ class Trazador:
 
 
 def main():
+    args = argparse.ArgumentParser(description="Detector con página web en http://localhost:8000/")
+    args.add_argument("--ventana", action="store_true",
+                      help="abre también la ventana de OpenCV (teclas c y q)")
+    ventana = args.parse_args().ventana
     modelo = cargar("yolov8n.pt")  # alertas por objeto
     hands = mp.solutions.hands.Hands(max_num_hands=1, min_detection_confidence=0.6,
                                      min_tracking_confidence=0.5)
@@ -301,7 +306,7 @@ def main():
         raise SystemExit("Cámara no disponible (revisa permisos de cámara de la Terminal)")
 
     print(f"Página en vivo: {web.iniciar(WEB_HOST, WEB_PUERTO)}")
-    print("Cámara iniciada. Apunta con el índice para dibujar. 'c' limpia el panel, 'q' sale.")
+    print("Cámara iniciada. Apunta con el índice para dibujar; Limpiar y Detener están en la página.")
     panel, trazador, ultimo_aviso, fallos = nuevo_panel(), Trazador(), 0, 0
     estado_web = None
     while True:
@@ -346,20 +351,27 @@ def main():
                 threading.Thread(target=pedir_figura, args=(puntos, w, h, panel), daemon=True).start()
 
         vista = np.hstack([frame, dibujar_panel(panel, w, h)])
-        cv2.imshow("ANE Vision", vista)
         web.publicar_frame(vista)
         if panel["texto"] != estado_web:
             estado_web = panel["texto"]
             web.publicar_estado(estado_web)
-        tecla = cv2.waitKey(1) & 0xFF
-        if tecla == ord("q"):
+        acciones = web.tomar_comandos()
+        if ventana:
+            cv2.imshow("ANE Vision", vista)
+            tecla = cv2.waitKey(1) & 0xFF
+            acciones += {ord("q"): ["detener"], ord("c"): ["limpiar"]}.get(tecla, [])
+        if "detener" in acciones:
             break
-        if tecla == ord("c"):
+        if "limpiar" in acciones:
             trazador.reiniciar()
             panel = nuevo_panel()
 
+    web.publicar_estado("detenido")
     cap.release()
-    cv2.destroyAllWindows()
+    if ventana:
+        cv2.destroyAllWindows()
+    time.sleep(0.5)  # deja que la página reciba "detenido"
+    print("Detector detenido.")
 
 
 if __name__ == "__main__":

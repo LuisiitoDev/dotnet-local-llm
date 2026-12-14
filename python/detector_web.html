@@ -26,6 +26,14 @@
   .pill.vivo::before { content: "●"; color: var(--trazo); margin-right: 6px; }
   .pill.caido::before { content: "●"; color: var(--error); margin-right: 6px; }
   #ahora { font-weight: 600; color: var(--acento); }
+  .controles { margin-left: auto; display: flex; gap: 8px; }
+  button { font: inherit; font-size: 14px; color: var(--texto); background: var(--panel); border: 1px solid var(--borde);
+           border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--tenue); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.peligro { color: var(--error); }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--borde); border-radius: 4px; padding: 0 5px; margin-left: 4px; color: var(--tenue); }
+  .aviso { color: var(--acento); margin: 0 0 10px; }
   .video { width: 100%; border-radius: 10px; border: 1px solid var(--borde); background: #000; display: block; min-height: 120px; }
   h2 { font-size: 17px; margin: 24px 0 10px; }
   .vacio { color: var(--tenue); }
@@ -64,7 +72,12 @@
   <div class="barra">
     <span id="conexion" class="pill caido">conectando…</span>
     <span class="pill">ahora: <span id="ahora">—</span></span>
+    <div class="controles">
+      <button id="limpiar" type="button" title="Borra el trazo y la figura del panel">Limpiar<kbd>C</kbd></button>
+      <button id="detener" type="button" class="peligro" title="Apaga la cámara y el detector">Detener</button>
+    </div>
   </div>
+  <p id="aviso" class="aviso" hidden></p>
   <img class="video" src="/video" alt="Cámara del Mac con el panel de dibujo">
 
   <h2>Mac ⇄ PC, trazo por trazo</h2>
@@ -143,11 +156,35 @@ function tarjeta(ev) {
   );
 }
 
+async function control(accion) {
+  try {
+    const r = await fetch("/control", { method: "POST", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ accion }) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  } catch (e) {
+    avisar(`No se pudo ${accion}: ${e.message}`);
+  }
+}
+function avisar(texto) { aviso.textContent = texto; aviso.hidden = !texto; }
+function detenido() {
+  limpiar.disabled = detener.disabled = true;
+  avisar("Detector detenido. Para volver a empezar, abre Detector.command.");
+}
+limpiar.onclick = () => control("limpiar");
+detener.onclick = () => { if (confirm("¿Detener el detector y apagar la cámara?")) control("detener"); };
+document.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "c" && !e.metaKey && !e.ctrlKey && !e.altKey && !limpiar.disabled) control("limpiar");
+});
+
 const lista = document.getElementById("eventos");
 const fuente = new EventSource("/events");
 fuente.onopen = () => { conexion.textContent = "en vivo"; conexion.className = "pill vivo"; };
 fuente.onerror = () => { conexion.textContent = "sin conexión con el Mac"; conexion.className = "pill caido"; };
-fuente.addEventListener("estado", (e) => { ahora.textContent = JSON.parse(e.data).texto; });
+fuente.addEventListener("estado", (e) => {
+  const texto = JSON.parse(e.data).texto;
+  ahora.textContent = texto;
+  if (texto === "detenido") { detenido(); fuente.close(); conexion.textContent = "detenido"; conexion.className = "pill caido"; }
+});
 const vistos = new Set();  // al reconectar, el Mac reenvía los últimos eventos
 fuente.addEventListener("figura", (e) => {
   if (vistos.has(e.lastEventId)) return;
