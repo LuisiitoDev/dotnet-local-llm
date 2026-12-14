@@ -58,23 +58,23 @@ public sealed class FigureTests
     [Fact]
     public async Task MensajeIsTheModelSentence()
     {
-        var (status, body) = await PostAsync(new FakeChatClient { ReplyText = "Detecto un círculo de radio 100" });
+        var (status, body) = await PostAsync(new FakeChatClient { ReplyText = "I see a circle with a radius of about 100." });
 
         Assert.Equal(HttpStatusCode.OK, status);
         Assert.Contains("\"figura\":\"circulo\"", body);
-        Assert.Contains("\"mensaje\":\"Detecto un círculo de radio 100\"", body);
+        Assert.Contains("\"mensaje\":\"I see a circle with a radius of about 100.\"", body);
     }
 
     [Fact]
     public async Task ResponseIncludesPromptAndTimings()
     {
-        var (status, body) = await PostAsync(new FakeChatClient { ReplyText = "Detecto un círculo de radio 100" });
+        var (status, body) = await PostAsync(new FakeChatClient { ReplyText = "I see a circle with a radius of about 100." });
 
         Assert.Equal(HttpStatusCode.OK, status);
         using var document = System.Text.Json.JsonDocument.Parse(body);
         var root = document.RootElement;
         Assert.Equal("circulo", root.GetProperty("figura").GetString());
-        Assert.Contains("Datos:", root.GetProperty("prompt").GetString());
+        Assert.Contains("Data:", root.GetProperty("prompt").GetString());
         var tiempos = root.GetProperty("tiempos");
         var reglas = tiempos.GetProperty("reglas_ms").GetDouble();
         var gemma = tiempos.GetProperty("gemma_ms").GetDouble();

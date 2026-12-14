@@ -96,10 +96,10 @@ public static class FigureEndpoint
     }
 
     internal static string BuildPrompt(FigureResponse figure) =>
-        "Escribe UNA frase corta en español (máximo 15 palabras) que describa esta figura detectada. " +
-        "Sin listas, sin comillas, sin explicar el proceso. Datos: " +
+        "Write ONE short sentence in English (max 15 words) describing this detected shape. " +
+        "No lists, no quotes, do not explain the process. Data: " +
         JsonSerializer.Serialize(new { figura = figure.Figura, centro = figure.Centro, radio = figure.Radio, vertices = figure.Vertices }) +
-        ". Ejemplo de estilo: Detecto un círculo de radio 100.";
+        ". Style example: I see a circle with a radius of about 100.";
 
     private static bool IsFinitePair(double[]? point) =>
         point is { Length: 2 } && point.All(double.IsFinite);
