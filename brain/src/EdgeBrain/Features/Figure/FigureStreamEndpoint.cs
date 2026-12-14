@@ -1,6 +1,4 @@
-using System.Diagnostics;
-using System.Text;
-using System.Text.Json;
+using EdgeBrain.Agent;
 using Microsoft.Agents.AI;
 using Microsoft.AspNetCore.Http.HttpResults;
 
@@ -13,8 +11,6 @@ namespace EdgeBrain.Features.Figure;
 //   event: done    data: <same JSON as /api/figure>       (mensaje is null on failure)
 public static class FigureStreamEndpoint
 {
-    private static readonly JsonSerializerOptions EventOptions = new(JsonSerializerDefaults.Web);
-
     public static IEndpointRouteBuilder MapFigureStream(this IEndpointRouteBuilder endpoints)
     {
         endpoints.MapPost("/api/figure/stream", HandleAsync);
@@ -32,15 +28,14 @@ public static class FigureStreamEndpoint
             return problem;
         }
 
-        var total = Stopwatch.StartNew();
-        var rules = Stopwatch.StartNew();
+        var total = System.Diagnostics.Stopwatch.StartNew();
+        var rules = System.Diagnostics.Stopwatch.StartNew();
         var figure = FigureRules.Describe(FigureRules.Measure(request!.Puntos!));
         var rulesMs = rules.Elapsed.TotalMilliseconds;
         var prompt = FigureEndpoint.BuildPrompt(figure);
 
-        context.Response.ContentType = "text/event-stream";
-        context.Response.Headers.CacheControl = "no-cache";
-        await WriteAsync(context, "prompt", new
+        ServerSentEvents.Start(context);
+        await ServerSentEvents.WriteAsync(context, "prompt", new
         {
             prompt,
             figura = figure.Figura,
@@ -49,67 +44,43 @@ public static class FigureStreamEndpoint
             vertices = figure.Vertices,
         }, ct);
 
-        var clock = Stopwatch.StartNew();
-        var reply = new StringBuilder();
-        string? error = null;
-        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
-        timeout.CancelAfter(FigureEndpoint.MessageTimeout);
-        try
-        {
-            await foreach (var update in agent.RunStreamingAsync(prompt, cancellationToken: timeout.Token))
-            {
-                if (string.IsNullOrEmpty(update.Text))
-                {
-                    continue;
-                }
+        var reply = await AgentStreaming.RunAsync(
+            agent,
+            prompt,
+            text => ServerSentEvents.WriteAsync(context, "token", new { text }, ct),
+            FigureEndpoint.MessageTimeout,
+            ct);
 
-                reply.Append(update.Text);
-                await WriteAsync(context, "token", new { text = update.Text }, ct);
-            }
-        }
-        catch (Exception ex) when (ex is not OperationCanceledException || !ct.IsCancellationRequested)
-        {
-            // Model output and exception text are neither returned nor logged.
-            error = ex is OperationCanceledException ? "timeout" : "model_error";
-        }
-
-        var text = reply.ToString().Trim();
+        var error = reply.Error;
         string? mensaje = null;
         if (error is null)
         {
-            if (text.Length == 0)
+            if (reply.Text.Length == 0)
             {
                 error = "empty";
             }
-            else if (text.Length > FigureEndpoint.MaxMensajeLength)
+            else if (reply.Text.Length > FigureEndpoint.MaxMensajeLength)
             {
                 error = "too_long";
             }
             else
             {
-                mensaje = text;
+                mensaje = reply.Text;
             }
         }
 
         if (error is not null)
         {
-            await WriteAsync(context, "error", new { reason = error }, ct);
+            await ServerSentEvents.WriteAsync(context, "error", new { reason = error }, ct);
         }
 
         var done = figure with
         {
             Mensaje = mensaje,
             Prompt = prompt,
-            Tiempos = new FigureTimings(rulesMs, clock.Elapsed.TotalMilliseconds, total.Elapsed.TotalMilliseconds),
+            Tiempos = new FigureTimings(rulesMs, reply.ElapsedMs, total.Elapsed.TotalMilliseconds),
         };
-        await WriteAsync(context, "done", done, ct);
+        await ServerSentEvents.WriteAsync(context, "done", done, ct);
         return Results.Empty;
-    }
-
-    private static async Task WriteAsync(HttpContext context, string name, object data, CancellationToken ct)
-    {
-        var json = JsonSerializer.Serialize(data, EventOptions);
-        await context.Response.WriteAsync($"event: {name}\ndata: {json}\n\n", ct);
-        await context.Response.Body.FlushAsync(ct);
     }
 }
