@@ -30,7 +30,7 @@ _jpeg, _n_jpeg, _clientes_video = None, 0, 0
 
 _eventos_cond = threading.Condition()
 _eventos = deque(maxlen=MAX_EVENTOS)  # (id, dict)
-_n_evento, _estado, _n_estado = 0, {"texto": "listo"}, 0
+_n_evento, _estado, _n_estado = 0, {"texto": "ready"}, 0
 _comandos = queue.SimpleQueue()
 
 
@@ -101,7 +101,7 @@ class _Handler(BaseHTTPRequestHandler):
         except (ValueError, AttributeError):
             accion = None
         if accion not in ACCIONES:
-            return self.send_error(400, "accion debe ser limpiar o detener")
+            return self.send_error(400, "accion must be limpiar or detener")
         _comandos.put(accion)
         self.send_response(204)
         self.end_headers()

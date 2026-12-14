@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Edge AI en vivo</title>
+<title>Edge AI Live</title>
 <style>
   :root {
     --bg: #0f1115; --panel: #171a21; --borde: #262b36; --texto: #e6e8ee; --tenue: #8b93a7;
@@ -58,30 +58,30 @@
 </head>
 <body>
 <main>
-  <h1>Edge AI · dibujo con el índice</h1>
-  <p class="sub">Dibuja en el aire con el dedo índice. El Mac captura el trazo, la PC lo reconoce y Gemma lo describe en una frase.</p>
+  <h1>Edge AI · draw with your index finger</h1>
+  <p class="sub">Draw in the air with your index finger. The Mac captures the stroke, the PC recognizes the shape and Gemma describes it in one sentence.</p>
 
   <div class="flujo">
-    <div class="paso"><b>Mac mini (sensor)</b><span>Cámara → MediaPipe Hands → punta del índice, suavizada → trazo de 32 puntos</span></div>
+    <div class="paso"><b>Mac mini (sensor)</b><span>Camera → MediaPipe Hands → smoothed index fingertip → 32-point stroke</span></div>
     <div class="flecha">→</div>
-    <div class="paso"><b>PC · cerebro .NET</b><span>POST /api/figure → reglas geométricas: figura, centro, radio, vértices</span></div>
+    <div class="paso"><b>PC · .NET brain</b><span>POST /api/figure → geometry rules: shape, center, radius, vertices</span></div>
     <div class="flecha">→</div>
-    <div class="paso"><b>Gemma 4 E4B local</b><span>llama-server en la GTX 1080 Ti escribe la frase que vuelve al Mac</span></div>
+    <div class="paso"><b>Local Gemma 4 E4B</b><span>llama-server on the GTX 1080 Ti writes the sentence sent back to the Mac</span></div>
   </div>
 
   <div class="barra">
-    <span id="conexion" class="pill caido">conectando…</span>
-    <span class="pill">ahora: <span id="ahora">—</span></span>
+    <span id="conexion" class="pill caido">connecting…</span>
+    <span class="pill">now: <span id="ahora">—</span></span>
     <div class="controles">
-      <button id="limpiar" type="button" title="Borra el trazo y la figura del panel">Limpiar<kbd>C</kbd></button>
-      <button id="detener" type="button" class="peligro" title="Apaga la cámara y el detector">Detener</button>
+      <button id="limpiar" type="button" title="Clears the stroke and the shape from the panel">Clear<kbd>C</kbd></button>
+      <button id="detener" type="button" class="peligro" title="Turns off the camera and the detector">Stop</button>
     </div>
   </div>
   <p id="aviso" class="aviso" hidden></p>
-  <img class="video" src="/video" alt="Cámara del Mac con el panel de dibujo">
+  <img class="video" src="/video" alt="Mac camera with the drawing panel">
 
-  <h2>Mac ⇄ PC, trazo por trazo</h2>
-  <div id="eventos"><p class="vacio">Aún no hay trazos. Levanta solo el índice y dibuja una figura.</p></div>
+  <h2>Mac ⇄ PC, stroke by stroke</h2>
+  <div id="eventos"><p class="vacio">No strokes yet. Raise only your index finger and draw a shape.</p></div>
 </main>
 
 <script>
@@ -92,6 +92,9 @@ const $ = (tag, props = {}, ...hijos) => {
   return el;
 };
 const NS = "http://www.w3.org/2000/svg";
+// the PC answers "figura" in Spanish; the page shows it in English
+const SHAPES = { circulo: "circle", cuadrado: "square", rectangulo: "rectangle",
+                 triangulo: "triangle", linea: "line", desconocida: "unknown" };
 const svgEl = (tag, attrs) => {
   const el = document.createElementNS(NS, tag);
   for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
@@ -128,30 +131,30 @@ function tarjeta(ev) {
   const t = r.tiempos || {};
   const cab = $("div", { className: "cab" },
     $("span", { className: "hora", textContent: ev.hora }),
-    ev.respuesta ? $("span", { className: "fig", textContent: r.figura || "?" })
-                 : $("span", { className: "error", textContent: `sin respuesta${ev.status ? ` (HTTP ${ev.status})` : ""}` }),
-    chip("ida y vuelta", ev.ida_vuelta_ms),
-    chip("reglas", t.reglas_ms), chip("Gemma", t.gemma_ms), chip("total PC", t.total_ms),
+    ev.respuesta ? $("span", { className: "fig", textContent: SHAPES[r.figura] || r.figura || "?" })
+                 : $("span", { className: "error", textContent: `no response${ev.status ? ` (HTTP ${ev.status})` : ""}` }),
+    chip("round trip", ev.ida_vuelta_ms),
+    chip("rules", t.reglas_ms), chip("Gemma", t.gemma_ms), chip("PC total", t.total_ms),
   );
   const msg = typeof r.mensaje === "string" && r.mensaje.trim()
     ? $("p", { className: "mensaje", textContent: `“${r.mensaje.trim()}”` })
-    : $("p", { className: "mensaje nulo", textContent: ev.error ? ev.error : "Gemma no envió mensaje." });
+    : $("p", { className: "mensaje nulo", textContent: ev.error ? ev.error : "Gemma sent no message." });
 
   const trazo = ev.solicitud.puntos, limpia = ev.limpia;
   const caja = cajaComun(trazo, limpia && limpia.puntos);
   const par = $("div", { className: "par" },
-    $("figure", {}, dibujo(trazo, false, "var(--trazo)", caja), $("figcaption", { textContent: "tu trazo" })),
+    $("figure", {}, dibujo(trazo, false, "var(--trazo)", caja), $("figcaption", { textContent: "your stroke" })),
     $("figure", {}, limpia ? dibujo(limpia.puntos, limpia.cerrada, "var(--limpia)", caja) : svgEl("svg", { viewBox: caja.join(" ") }),
-      $("figcaption", { textContent: limpia ? "figura limpia" : "sin figura limpia" })),
+      $("figcaption", { textContent: limpia ? "clean shape" : "no clean shape" })),
   );
 
   const { prompt, ...resto } = r;
   return $("article", { className: "evento" }, cab, msg, par,
-    $("details", { open: !!prompt }, $("summary", { textContent: "Prompt enviado a Gemma" }),
-      $("pre", { textContent: prompt || "(la PC no incluyó el prompt en esta respuesta)" })),
-    $("details", {}, $("summary", { textContent: `Solicitud Mac → PC · POST ${ev.url}` }),
+    $("details", { open: !!prompt }, $("summary", { textContent: "Prompt sent to Gemma" }),
+      $("pre", { textContent: prompt || "(the PC did not include the prompt in this response)" })),
+    $("details", {}, $("summary", { textContent: `Request Mac → PC · POST ${ev.url}` }),
       $("pre", { textContent: json(ev.solicitud) })),
-    $("details", {}, $("summary", { textContent: "Respuesta PC → Mac" }),
+    $("details", {}, $("summary", { textContent: "Response PC → Mac" }),
       $("pre", { textContent: ev.respuesta ? json(resto) : (ev.error || "—") })),
   );
 }
@@ -162,28 +165,28 @@ async function control(accion) {
                                         body: JSON.stringify({ accion }) });
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
   } catch (e) {
-    avisar(`No se pudo ${accion}: ${e.message}`);
+    avisar(`Could not ${accion === "limpiar" ? "clear" : "stop"}: ${e.message}`);
   }
 }
 function avisar(texto) { aviso.textContent = texto; aviso.hidden = !texto; }
 function detenido() {
   limpiar.disabled = detener.disabled = true;
-  avisar("Detector detenido. Para volver a empezar, abre Detector.command.");
+  avisar("Detector stopped. To start again, open Detector.command.");
 }
 limpiar.onclick = () => control("limpiar");
-detener.onclick = () => { if (confirm("¿Detener el detector y apagar la cámara?")) control("detener"); };
+detener.onclick = () => { if (confirm("Stop the detector and turn off the camera?")) control("detener"); };
 document.addEventListener("keydown", (e) => {
   if (e.key.toLowerCase() === "c" && !e.metaKey && !e.ctrlKey && !e.altKey && !limpiar.disabled) control("limpiar");
 });
 
 const lista = document.getElementById("eventos");
 const fuente = new EventSource("/events");
-fuente.onopen = () => { conexion.textContent = "en vivo"; conexion.className = "pill vivo"; };
-fuente.onerror = () => { conexion.textContent = "sin conexión con el Mac"; conexion.className = "pill caido"; };
+fuente.onopen = () => { conexion.textContent = "live"; conexion.className = "pill vivo"; };
+fuente.onerror = () => { conexion.textContent = "no connection to the Mac"; conexion.className = "pill caido"; };
 fuente.addEventListener("estado", (e) => {
   const texto = JSON.parse(e.data).texto;
   ahora.textContent = texto;
-  if (texto === "detenido") { detenido(); fuente.close(); conexion.textContent = "detenido"; conexion.className = "pill caido"; }
+  if (texto === "stopped") { detenido(); fuente.close(); conexion.textContent = "stopped"; conexion.className = "pill caido"; }
 });
 const vistos = new Set();  // al reconectar, el Mac reenvía los últimos eventos
 fuente.addEventListener("figura", (e) => {

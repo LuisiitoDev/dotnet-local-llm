@@ -22,7 +22,11 @@ WEB_HOST = "127.0.0.1"  # solo este Mac: la página muestra la cámara y no tien
 WEB_PUERTO = 8000
 COOLDOWN_SEGUNDOS = 15
 UMBRAL = 0.55
-CLASES = {0: "persona", 15: "gato", 16: "perro"}  # índices COCO
+CLASES = {0: "persona", 15: "gato", 16: "perro"}  # índices COCO (valor que recibe la PC)
+CLASES_EN = {"persona": "person", "gato": "cat", "perro": "dog"}  # etiqueta en pantalla
+# La PC responde "figura" en español; en pantalla se muestra en inglés
+FIGURAS_EN = {"circulo": "circle", "cuadrado": "square", "rectangulo": "rectangle",
+              "triangulo": "triangle", "linea": "line", "desconocida": "unknown"}
 MIN_PUNTOS = 5  # trazos más cortos se descartan
 SOLTAR_FRAMES = 8  # frames seguidos sin gesto para cerrar el trazo
 INICIO_FRAMES = 3  # frames seguidos con gesto para abrir un trazo (evita falsos positivos)
@@ -86,11 +90,11 @@ def enviar_alerta(objeto, confianza):
     try:
         res = requests.post(ALERTA_URL, json={"objeto": objeto, "confianza": float(confianza)}, timeout=10)
         if res.status_code == 200:
-            print(f"[Gemma en 1080 Ti]: {res.json().get('alerta')}")
+            print(f"[Gemma on 1080 Ti]: {res.json().get('alerta')}")
         else:
             print(f"[Error HTTP {res.status_code}]: {res.text}")
     except Exception as e:
-        print(f"[Error de red]: {e}")
+        print(f"[Network error]: {e}")
 
 
 def pedir_figura(puntos, w, h, panel):
@@ -105,13 +109,14 @@ def pedir_figura(puntos, w, h, panel):
         if panel["figura"] is None:
             evento["error"] = res.text[:300]
     except Exception as e:
-        print(f"[Error de red figura]: {e}")
+        print(f"[Network error, shape]: {e}")
         panel["figura"], evento["error"] = None, str(e)
     evento["ida_vuelta_ms"] = round((time.perf_counter() - t0) * 1000)
     evento["respuesta"] = panel["figura"]
     limpia = figura_limpia(panel["figura"], puntos)
     evento["limpia"] = limpia and {"puntos": limpia[0].round(1).tolist(), "cerrada": limpia[1]}
-    panel["texto"] = panel["figura"]["figura"] if panel["figura"] else "sin respuesta"
+    figura = (panel["figura"] or {}).get("figura")
+    panel["texto"] = FIGURAS_EN.get(figura, figura or "no response") if panel["figura"] else "no response"
     web.publicar_figura(evento)
 
 
@@ -253,7 +258,7 @@ def dibujar_panel(panel, w, h):
 
 
 def nuevo_panel():
-    return {"crudo": [], "figura": None, "texto": "listo"}
+    return {"crudo": [], "figura": None, "texto": "ready"}
 
 
 class Trazador:
@@ -294,19 +299,19 @@ class Trazador:
 
 
 def main():
-    args = argparse.ArgumentParser(description="Detector con página web en http://localhost:8000/")
+    args = argparse.ArgumentParser(description="Detector with a live web page at http://localhost:8000/")
     args.add_argument("--ventana", action="store_true",
-                      help="abre también la ventana de OpenCV (teclas c y q)")
+                      help="also open the OpenCV window (keys c and q)")
     ventana = args.parse_args().ventana
     modelo = cargar("yolov8n.pt")  # alertas por objeto
     hands = mp.solutions.hands.Hands(max_num_hands=1, min_detection_confidence=0.6,
                                      min_tracking_confidence=0.5)
     cap = cv2.VideoCapture(0)
     if not cap.isOpened():
-        raise SystemExit("Cámara no disponible (revisa permisos de cámara de la Terminal)")
+        raise SystemExit("Camera not available (check Terminal's camera permission)")
 
-    print(f"Página en vivo: {web.iniciar(WEB_HOST, WEB_PUERTO)}")
-    print("Cámara iniciada. Apunta con el índice para dibujar; Limpiar y Detener están en la página.")
+    print(f"Live page: {web.iniciar(WEB_HOST, WEB_PUERTO)}")
+    print("Camera started. Raise only your index finger to draw; Clear and Stop are on the page.")
     panel, trazador, ultimo_aviso, fallos = nuevo_panel(), Trazador(), 0, 0
     estado_web = None
     while True:
@@ -314,7 +319,7 @@ def main():
         if not ret:
             fallos += 1
             if fallos > 30:
-                print("No se pudo acceder a la cámara.")
+                print("Could not read from the camera.")
                 break
             continue
         fallos = 0
@@ -326,7 +331,7 @@ def main():
         dets = detectar(modelo, frame)
         for x1, y1, x2, y2, etiqueta, conf in dets:
             cv2.rectangle(frame, (x1, y1), (x2, y2), (0, 255, 0), 2)
-            cv2.putText(frame, f"{etiqueta} {conf:.0%} [ANE]", (x1, max(y1 - 10, 15)),
+            cv2.putText(frame, f"{CLASES_EN[etiqueta]} {conf:.0%} [ANE]", (x1, max(y1 - 10, 15)),
                         cv2.FONT_HERSHEY_SIMPLEX, 0.6, (0, 255, 0), 2)
         if dets and ahora - ultimo_aviso > COOLDOWN_SEGUNDOS:
             ultimo_aviso = ahora
@@ -337,17 +342,17 @@ def main():
         p = dedo_indice(hands, frame)
         if p is not None:
             cv2.circle(frame, (int(p[0]), int(p[1])), 8, (0, 0, 255), -1)
-        if panel["texto"] != "enviando":
+        if panel["texto"] != "sending":
             antes = trazador.dibujando
             listo = trazador.paso(p, ahora)
             if trazador.dibujando and not antes:
                 panel = nuevo_panel()
-                panel["texto"] = "dibujando"
+                panel["texto"] = "drawing"
             if trazador.dibujando:
                 panel["crudo"] = [[int(x), int(y)] for x, y in trazador.trazo]
             if listo:
                 puntos = preparar_trazo(listo)
-                panel["crudo"], panel["texto"] = puntos, "enviando"
+                panel["crudo"], panel["texto"] = puntos, "sending"
                 threading.Thread(target=pedir_figura, args=(puntos, w, h, panel), daemon=True).start()
 
         vista = np.hstack([frame, dibujar_panel(panel, w, h)])
@@ -366,12 +371,12 @@ def main():
             trazador.reiniciar()
             panel = nuevo_panel()
 
-    web.publicar_estado("detenido")
+    web.publicar_estado("stopped")
     cap.release()
     if ventana:
         cv2.destroyAllWindows()
-    time.sleep(0.5)  # deja que la página reciba "detenido"
-    print("Detector detenido.")
+    time.sleep(0.5)  # deja que la página reciba "stopped"
+    print("Detector stopped.")
 
 
 if __name__ == "__main__":
