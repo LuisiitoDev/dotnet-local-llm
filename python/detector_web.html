@@ -46,6 +46,13 @@
   .chip b { color: var(--texto); font-weight: 600; }
   .mensaje { font-size: 18px; margin: 10px 0; }
   .mensaje.nulo { color: var(--tenue); font-size: 14px; font-style: italic; }
+  .evento.alerta { border-left: 3px solid var(--acento); }
+  .bloque { margin: 10px 0; }
+  .etiqueta { font-size: 12px; color: var(--tenue); text-transform: uppercase; letter-spacing: .04em; }
+  .bloque .mensaje { margin: 4px 0 0; }
+  .vivo-chip { color: var(--acento); border-color: var(--acento); }
+  .cursor { color: var(--acento); animation: parpadeo 1s steps(1) infinite; margin-left: 1px; }
+  @keyframes parpadeo { 50% { opacity: 0; } }
   .par { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 520px; }
   .par figure { margin: 0; background: #0b0d11; border: 1px solid var(--borde); border-radius: 8px; padding: 6px; }
   .par figcaption { font-size: 12px; color: var(--tenue); text-align: center; }
@@ -126,37 +133,58 @@ function chip(nombre, valor) {
   return valor == null ? null : $("span", { className: "chip" }, `${nombre} `, $("b", { textContent: `${valor < 1 ? Number(valor).toFixed(2) : valor < 10 ? Number(valor).toFixed(1) : Math.round(valor)} ms` }));
 }
 
+const ESPERA = { waiting: "waiting for Gemma…", streaming: "Gemma is writing…" };
+
 function tarjeta(ev) {
   const r = ev.respuesta || {};
   const t = r.tiempos || {};
+  const vivo = ev.estado === "waiting" || ev.estado === "streaming";
+  const titulo = ev.tipo === "alert"
+    ? `Alert · ${ev.etiqueta || ev.solicitud.objeto} ${Math.round((ev.solicitud.confianza || 0) * 100)}%`
+    : (r.figura || ev.figura_previa) ? (SHAPES[r.figura || ev.figura_previa] || r.figura || ev.figura_previa)
+    : vivo ? "Stroke sent" : "Stroke";
   const cab = $("div", { className: "cab" },
     $("span", { className: "hora", textContent: ev.hora }),
-    ev.respuesta ? $("span", { className: "fig", textContent: SHAPES[r.figura] || r.figura || "?" })
-                 : $("span", { className: "error", textContent: `no response${ev.status ? ` (HTTP ${ev.status})` : ""}` }),
+    $("span", { className: "fig", textContent: titulo }),
+    vivo ? $("span", { className: "chip vivo-chip", textContent: ev.texto ? ESPERA.streaming : ESPERA[ev.estado] }) : null,
+    ev.estado === "error" ? $("span", { className: "error", textContent: `no response${ev.status ? ` (HTTP ${ev.status})` : ""}` }) : null,
+    chip("first token", ev.primer_token_ms),
     chip("round trip", ev.ida_vuelta_ms),
     chip("rules", t.reglas_ms), chip("Gemma", t.gemma_ms), chip("PC total", t.total_ms),
-  );
-  const msg = typeof r.mensaje === "string" && r.mensaje.trim()
-    ? $("p", { className: "mensaje", textContent: `“${r.mensaje.trim()}”` })
-    : $("p", { className: "mensaje nulo", textContent: ev.error ? ev.error : "Gemma sent no message." });
-
-  const trazo = ev.solicitud.puntos, limpia = ev.limpia;
-  const caja = cajaComun(trazo, limpia && limpia.puntos);
-  const par = $("div", { className: "par" },
-    $("figure", {}, dibujo(trazo, false, "var(--trazo)", caja), $("figcaption", { textContent: "your stroke" })),
-    $("figure", {}, limpia ? dibujo(limpia.puntos, limpia.cerrada, "var(--limpia)", caja) : svgEl("svg", { viewBox: caja.join(" ") }),
-      $("figcaption", { textContent: limpia ? "clean shape" : "no clean shape" })),
+    ev.via === "fallback" ? $("span", { className: "chip", title: ev.aviso_stream || "", textContent: "no streaming (fallback)" }) : null,
   );
 
-  const { prompt, ...resto } = r;
-  return $("article", { className: "evento" }, cab, msg, par,
-    $("details", { open: !!prompt }, $("summary", { textContent: "Prompt sent to Gemma" }),
-      $("pre", { textContent: prompt || "(the PC did not include the prompt in this response)" })),
+  const prompt = ev.prompt || r.prompt;
+  const bloquePrompt = $("div", { className: "bloque" },
+    $("div", { className: "etiqueta", textContent: "Prompt sent to Gemma" }),
+    $("pre", { className: "prompt", textContent: prompt || (vivo ? "waiting for the prompt…" : "(the PC did not include the prompt)") }));
+
+  const texto = (ev.texto || "").trim();
+  const respuesta = $("p", { className: "mensaje" + (texto || vivo ? "" : " nulo") },
+    $("span", { className: "texto", textContent: texto || (vivo ? "" : ev.error || "Gemma sent no message.") }),
+    vivo ? $("span", { className: "cursor", textContent: "▍" }) : null);
+  const bloqueRespuesta = $("div", { className: "bloque" },
+    $("div", { className: "etiqueta", textContent: "Gemma's reply" }), respuesta);
+
+  let par = null;
+  if (ev.tipo !== "alert" && ev.solicitud.puntos) {
+    const trazo = ev.solicitud.puntos, limpia = ev.limpia;
+    const caja = cajaComun(trazo, limpia && limpia.puntos);
+    par = $("div", { className: "par" },
+      $("figure", {}, dibujo(trazo, false, "var(--trazo)", caja), $("figcaption", { textContent: "your stroke" })),
+      $("figure", {}, limpia ? dibujo(limpia.puntos, limpia.cerrada, "var(--limpia)", caja) : svgEl("svg", { viewBox: caja.join(" ") }),
+        $("figcaption", { textContent: limpia ? "clean shape" : vivo ? "waiting…" : "no clean shape" })));
+  }
+
+  const { prompt: _, ...resto } = r;
+  const art = $("article", { className: "evento" + (ev.tipo === "alert" ? " alerta" : "") }, cab, bloquePrompt, bloqueRespuesta, par,
     $("details", {}, $("summary", { textContent: `Request Mac → PC · POST ${ev.url}` }),
       $("pre", { textContent: json(ev.solicitud) })),
-    $("details", {}, $("summary", { textContent: "Response PC → Mac" }),
+    vivo ? null : $("details", {}, $("summary", { textContent: "Response PC → Mac" }),
       $("pre", { textContent: ev.respuesta ? json(resto) : (ev.error || "—") })),
   );
+  art.dataset.id = ev.id;
+  return art;
 }
 
 async function control(accion) {
@@ -188,13 +216,25 @@ fuente.addEventListener("estado", (e) => {
   ahora.textContent = texto;
   if (texto === "stopped") { detenido(); fuente.close(); conexion.textContent = "stopped"; conexion.className = "pill caido"; }
 });
-const vistos = new Set();  // al reconectar, el Mac reenvía los últimos eventos
-fuente.addEventListener("figura", (e) => {
-  if (vistos.has(e.lastEventId)) return;
-  vistos.add(e.lastEventId);
+const porId = (id) => lista.querySelector(`[data-id="${id}"]`);
+fuente.addEventListener("evento", (e) => {
+  const ev = JSON.parse(e.data), nueva = tarjeta(ev), vieja = porId(ev.id);
   lista.querySelector(".vacio")?.remove();
-  lista.prepend(tarjeta(JSON.parse(e.data)));
-  while (lista.children.length > 20) lista.lastChild.remove();
+  if (vieja) vieja.replaceWith(nueva); else lista.prepend(nueva);
+  while (lista.children.length > 40) lista.lastChild.remove();
+});
+fuente.addEventListener("prompt", (e) => {
+  const { id, prompt } = JSON.parse(e.data);
+  const pre = porId(id)?.querySelector(".prompt");
+  if (pre) pre.textContent = prompt;
+});
+fuente.addEventListener("token", (e) => {
+  const { id, texto } = JSON.parse(e.data);
+  const card = porId(id);
+  if (!card) return;
+  card.querySelector(".mensaje .texto").textContent += texto;
+  const chip = card.querySelector(".vivo-chip");
+  if (chip) chip.textContent = ESPERA.streaming;
 });
 </script>
 </body>

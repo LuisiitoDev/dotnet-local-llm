@@ -2,8 +2,10 @@
 
 GET /        página (detector_web.html)
 GET /video   cámara + panel de dibujo en MJPEG
-GET /events  Server-Sent Events: "estado" (qué hace ahora) y "figura" (cada trazo
-             enviado a la PC con su respuesta); al conectar se reenvían los últimos.
+GET /events  Server-Sent Events. Al conectar: "evento" con cada tarjeta guardada y
+             "estado". Después, en vivo: "estado" (qué hace el detector), "evento"
+             (tarjeta nueva o terminada, completa), "prompt" y "token" (la respuesta
+             de Gemma llegando trozo a trozo, por id de tarjeta).
 POST /control  {"accion": "limpiar" | "detener"}; el bucle del detector las recoge con
              tomar_comandos(). Exige Content-Type application/json para que otra web
              abierta en el navegador no pueda mandarlas (no hay CORS).
@@ -12,13 +14,14 @@ POST /control  {"accion": "limpiar" | "detener"}; el bucle del detector las reco
 import json
 import queue
 import threading
-from collections import deque
+from collections import OrderedDict, deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
 import cv2
 
-MAX_EVENTOS = 20
+MAX_EVENTOS = 20  # tarjetas guardadas por tipo (figure, alert)
+MAX_MENSAJES = 5000  # mensajes en vivo que puede ir a la zaga un navegador lento
 CALIDAD_JPEG = 70
 ESCALA_VIDEO = 0.5  # la vista es cámara + panel lado a lado (2560 px); se reduce
 PING_S = 15
@@ -28,9 +31,12 @@ ACCIONES = {"limpiar", "detener"}
 _video = threading.Condition()
 _jpeg, _n_jpeg, _clientes_video = None, 0, 0
 
-_eventos_cond = threading.Condition()
-_eventos = deque(maxlen=MAX_EVENTOS)  # (id, dict)
-_n_evento, _estado, _n_estado = 0, {"texto": "ready"}, 0
+# Todo lo de abajo se toca solo con _cond tomado. Los mensajes guardan el JSON ya
+# serializado, así un hilo que sigue cambiando su tarjeta no choca con los lectores.
+_cond = threading.Condition()
+_tarjetas = OrderedDict()  # id -> dict de la tarjeta (último estado)
+_mensajes = deque(maxlen=MAX_MENSAJES)  # (seq, tipo, json)
+_seq, _ultimo_id, _estado = 0, 0, {"texto": "ready"}
 _comandos = queue.SimpleQueue()
 
 
@@ -57,19 +63,53 @@ def publicar_frame(img):
             _video.notify_all()
 
 
+def _emitir(tipo, datos):
+    global _seq
+    _seq += 1
+    _mensajes.append((_seq, tipo, json.dumps(datos, ensure_ascii=False)))
+    _cond.notify_all()
+
+
+def nuevo_id():
+    global _ultimo_id
+    with _cond:
+        _ultimo_id += 1
+        return _ultimo_id
+
+
 def publicar_estado(texto):
-    global _estado, _n_estado
-    with _eventos_cond:
-        _estado, _n_estado = {"texto": texto}, _n_estado + 1
-        _eventos_cond.notify_all()
+    global _estado
+    with _cond:
+        _estado = {"texto": texto}
+        _emitir("estado", _estado)
 
 
-def publicar_figura(evento):
-    global _n_evento
-    with _eventos_cond:
-        _n_evento += 1
-        _eventos.append((_n_evento, evento))
-        _eventos_cond.notify_all()
+def publicar_evento(evento):
+    """Crea o reemplaza la tarjeta evento["id"] (se guarda una copia)."""
+    with _cond:
+        _tarjetas[evento["id"]] = dict(evento)
+        mismas = [
+            k for k, v in _tarjetas.items() if v.get("tipo") == evento.get("tipo")
+        ]
+        for k in mismas[:-MAX_EVENTOS]:
+            del _tarjetas[k]
+        _emitir("evento", evento)
+
+
+def publicar_prompt(id_, prompt):
+    with _cond:
+        if id_ in _tarjetas:
+            _tarjetas[id_]["prompt"] = prompt
+        _emitir("prompt", {"id": id_, "prompt": prompt})
+
+
+def publicar_token(id_, texto):
+    with _cond:
+        if id_ in _tarjetas:
+            tarjeta = _tarjetas[id_]
+            tarjeta["texto"] = tarjeta.get("texto", "") + texto
+            tarjeta["estado"] = "streaming"
+        _emitir("token", {"id": id_, "texto": texto})
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -137,37 +177,37 @@ class _Handler(BaseHTTPRequestHandler):
             with _video:
                 _clientes_video -= 1
 
-    def _enviar(self, tipo, datos, id_=None):
-        linea = f"id: {id_}\n" if id_ is not None else ""
-        linea += f"event: {tipo}\ndata: {json.dumps(datos, ensure_ascii=False)}\n\n"
-        self.wfile.write(linea.encode())
+    def _enviar(self, tipo, datos_json):
+        self.wfile.write(f"event: {tipo}\ndata: {datos_json}\n\n".encode())
+
+    def _foto(self):
+        """Todas las tarjetas guardadas + el estado; devuelve el seq hasta el que cubre."""
+        with _cond:
+            tarjetas = [json.dumps(t, ensure_ascii=False) for t in _tarjetas.values()]
+            estado, visto = json.dumps(_estado, ensure_ascii=False), _seq
+        for t in tarjetas:
+            self._enviar("evento", t)
+        self._enviar("estado", estado)
+        return visto
 
     def _sse(self):
         self.send_response(200)
         self.send_header("Content-Type", "text/event-stream; charset=utf-8")
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
-        with _eventos_cond:
-            pendientes, estado, visto_e = list(_eventos), _estado, _n_estado
-        for id_, ev in pendientes:
-            self._enviar("figura", ev, id_)
-        self._enviar("estado", estado)
+        visto = self._foto()
         self.wfile.flush()
-        visto = pendientes[-1][0] if pendientes else 0
         while True:
-            with _eventos_cond:
-                _eventos_cond.wait_for(
-                    lambda v=visto, ve=visto_e: _n_evento != v or _n_estado != ve,
-                    PING_S,
-                )
-                nuevos = [(i, e) for i, e in _eventos if i > visto]
-                estado = _estado if _n_estado != visto_e else None
-                visto, visto_e = _n_evento, _n_estado
-            for id_, ev in nuevos:
-                self._enviar("figura", ev, id_)
-            if estado:
-                self._enviar("estado", estado)
-            if not nuevos and not estado:
+            with _cond:
+                _cond.wait_for(lambda v=visto: _seq != v, PING_S)
+                atrasado = bool(_mensajes) and _mensajes[0][0] > visto + 1
+                nuevos = [] if atrasado else [m for m in _mensajes if m[0] > visto]
+                visto = _seq
+            if atrasado:  # se perdieron mensajes: se manda todo de nuevo
+                visto = self._foto()
+            for _, tipo, datos in nuevos:
+                self._enviar(tipo, datos)
+            if not nuevos and not atrasado:
                 self.wfile.write(b": ping\n\n")
             self.wfile.flush()
 

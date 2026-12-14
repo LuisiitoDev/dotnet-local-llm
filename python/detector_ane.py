@@ -1,4 +1,5 @@
 import argparse
+import json
 import time
 import threading
 from pathlib import Path
@@ -18,6 +19,10 @@ from edge.edge_sensor.perception.one_euro import OneEuroFilter
 IP_PC = "192.168.100.14"  # IP de la PC con Windows
 ALERTA_URL = f"http://{IP_PC}:5080/api/vision-alert"
 FIGURA_URL = f"http://{IP_PC}:5080/api/figure"
+# Cada consulta a Gemma usa primero la versión /stream (SSE: prompt, token…, done, error)
+# y, si falla, el endpoint de siempre con la respuesta completa.
+URLS_GEMMA = {"figure": FIGURA_URL, "alert": ALERTA_URL}
+TIMEOUT_S = (5, 30)  # conexión, y máximo entre dos trozos de la respuesta
 WEB_HOST = "127.0.0.1"  # solo este Mac: la página muestra la cámara y no tiene contraseña
 WEB_PUERTO = 8000
 COOLDOWN_SEGUNDOS = 15
@@ -85,39 +90,120 @@ def dedo_indice(hands, frame):
     return (lm[8].x * w, lm[8].y * h)
 
 
-def enviar_alerta(objeto, confianza):
-    """Envía la alerta a la API en .NET sin congelar la cámara."""
+def leer_sse(res):
+    """Genera (evento, datos) a partir de una respuesta HTTP en formato SSE."""
+    tipo, datos = "message", []
+    for linea in res.iter_lines(chunk_size=1, decode_unicode=True):  # 1: sin búfer
+        if not linea:
+            if datos:
+                yield tipo, "\n".join(datos)
+            tipo, datos = "message", []
+        elif linea.startswith("event:"):
+            tipo = linea[6:].strip()
+        elif linea.startswith("data:"):
+            datos.append(linea[5:].removeprefix(" "))
+    if datos:
+        yield tipo, "\n".join(datos)
+
+
+def texto_de(datos, *claves):
+    """Texto de un evento SSE: JSON string, JSON objeto con alguna de las claves, o crudo."""
     try:
-        res = requests.post(ALERTA_URL, json={"objeto": objeto, "confianza": float(confianza)}, timeout=10)
-        if res.status_code == 200:
-            print(f"[Gemma on 1080 Ti]: {res.json().get('alerta')}")
-        else:
-            print(f"[Error HTTP {res.status_code}]: {res.text}")
-    except Exception as e:
-        print(f"[Network error]: {e}")
+        valor = json.loads(datos)
+    except ValueError:
+        return datos
+    if isinstance(valor, str):
+        return valor
+    if isinstance(valor, dict):
+        return next((valor[k] for k in claves if isinstance(valor.get(k), str)), "")
+    return datos
+
+
+def consultar_gemma(tipo, solicitud, al_token=None, **extra):
+    """Envía la solicitud a la PC y publica la tarjeta en la web mientras llega la
+    respuesta de Gemma. Devuelve la tarjeta final (respuesta en "respuesta" o None)."""
+    url = URLS_GEMMA[tipo]
+    ev = {"id": web.nuevo_id(), "tipo": tipo, "hora": time.strftime("%H:%M:%S"),
+          "url": f"{url}/stream", "solicitud": solicitud, "estado": "waiting",
+          "prompt": None, "texto": "", **extra}
+    web.publicar_evento(ev)
+    t0, respuesta, texto = time.perf_counter(), None, ""
+    try:
+        with requests.post(f"{url}/stream", json=solicitud, stream=True, timeout=TIMEOUT_S) as res:
+            if res.status_code != 200:
+                raise RuntimeError(f"HTTP {res.status_code}")
+            res.encoding = "utf-8"
+            for nombre, datos in leer_sse(res):
+                if nombre == "prompt":
+                    ev["prompt"] = texto_de(datos, "prompt", "text")
+                    previa = json.loads(datos) if datos.startswith("{") else {}
+                    if isinstance(previa.get("figura"), str):  # la figura ya se conoce
+                        ev["figura_previa"] = previa["figura"]
+                        web.publicar_evento(ev)
+                    else:
+                        web.publicar_prompt(ev["id"], ev["prompt"])
+                elif nombre == "token":
+                    trozo = texto_de(datos, "text", "token", "delta", "content")
+                    if not texto:
+                        ev["primer_token_ms"] = round((time.perf_counter() - t0) * 1000)
+                    texto += trozo
+                    web.publicar_token(ev["id"], trozo)
+                    if al_token:
+                        al_token(texto)
+                elif nombre == "done":
+                    respuesta = json.loads(datos)
+                    break
+                elif nombre == "error":
+                    raise RuntimeError(texto_de(datos, "error", "message", "detail") or "error")
+        if not isinstance(respuesta, dict):
+            raise RuntimeError("the stream ended without a final answer")
+        ev["via"] = "stream"
+    except (requests.RequestException, RuntimeError, ValueError) as e:
+        ev["aviso_stream"] = f"Streaming failed ({e}); used {url}"
+        ev["url"], ev["via"], texto = url, "fallback", ""
+        try:
+            res = requests.post(url, json=solicitud, timeout=30)
+            ev["status"] = res.status_code
+            respuesta = res.json() if res.status_code == 200 else None
+            if respuesta is None:
+                ev["error"] = f"HTTP {res.status_code}: {res.text[:300]}"
+        except (requests.RequestException, ValueError) as e2:
+            respuesta, ev["error"] = None, str(e2)
+    ev["ida_vuelta_ms"] = round((time.perf_counter() - t0) * 1000)
+    ev["respuesta"] = respuesta if isinstance(respuesta, dict) else None
+    if ev["respuesta"]:
+        r = ev["respuesta"]
+        ev["prompt"] = ev["prompt"] or r.get("prompt")
+        final = r.get("mensaje") if tipo == "figure" else r.get("alerta") or r.get("mensaje")
+        ev["texto"] = final if isinstance(final, str) else texto
+    else:
+        ev["texto"] = texto
+    ev["estado"] = "done" if ev["respuesta"] else "error"
+    return ev
+
+
+def enviar_alerta(objeto, confianza):
+    """Alerta por objeto a la PC (en un hilo, sin congelar la cámara)."""
+    ev = consultar_gemma("alert", {"objeto": objeto, "confianza": float(confianza)},
+                         etiqueta=CLASES_EN.get(objeto, objeto))
+    print(f"[Gemma on 1080 Ti, alert]: {ev['texto'] or ev.get('error') or '(no text)'}")
+    web.publicar_evento(ev)
 
 
 def pedir_figura(puntos, w, h, panel):
     """Envía el trazo a la PC; el resultado se guarda en el panel y se publica en la web."""
-    solicitud = {"puntos": puntos, "ancho": w, "alto": h}
-    evento = {"hora": time.strftime("%H:%M:%S"), "url": FIGURA_URL, "solicitud": solicitud}
-    t0 = time.perf_counter()
-    try:
-        res = requests.post(FIGURA_URL, json=solicitud, timeout=30)
-        evento["status"] = res.status_code
-        panel["figura"] = res.json() if res.status_code == 200 else None
-        if panel["figura"] is None:
-            evento["error"] = res.text[:300]
-    except Exception as e:
-        print(f"[Network error, shape]: {e}")
-        panel["figura"], evento["error"] = None, str(e)
-    evento["ida_vuelta_ms"] = round((time.perf_counter() - t0) * 1000)
-    evento["respuesta"] = panel["figura"]
+    def al_token(texto):
+        panel["parcial"] = texto  # el panel muestra la frase mientras llega
+
+    ev = consultar_gemma("figure", {"puntos": puntos, "ancho": w, "alto": h}, al_token)
+    if ev.get("error"):
+        print(f"[Network error, shape]: {ev['error']}")
+    panel["figura"] = ev["respuesta"]
     limpia = figura_limpia(panel["figura"], puntos)
-    evento["limpia"] = limpia and {"puntos": limpia[0].round(1).tolist(), "cerrada": limpia[1]}
+    ev["limpia"] = limpia and {"puntos": limpia[0].round(1).tolist(), "cerrada": limpia[1]}
     figura = (panel["figura"] or {}).get("figura")
     panel["texto"] = FIGURAS_EN.get(figura, figura or "no response") if panel["figura"] else "no response"
-    web.publicar_figura(evento)
+    web.publicar_evento(ev)
 
 
 def preparar_trazo(trazo, n=PUNTOS_ENVIO, recorte=RECORTE_EXTREMOS):
@@ -248,11 +334,10 @@ def dibujar_panel(panel, w, h):
                       cv2.LINE_AA)
     if len(trazo) > 1:
         cv2.polylines(lienzo, [trazo.round().astype(np.int32)], False, (0, 255, 0), 2, cv2.LINE_AA)
-    if f:
-        mensaje = f.get("mensaje")
-        if isinstance(mensaje, str) and mensaje.strip():
-            par = caja(trazo, limpia[0] if limpia is not None else [])
-            dibujar_mensaje(lienzo, mensaje.strip(), par)
+    mensaje = f.get("mensaje") if f else panel.get("parcial")  # parcial: llegando de Gemma
+    if isinstance(mensaje, str) and mensaje.strip():
+        par = caja(trazo, limpia[0] if limpia is not None else [])
+        dibujar_mensaje(lienzo, mensaje.strip(), par)
     cv2.putText(lienzo, panel["texto"], (10, 30), cv2.FONT_HERSHEY_SIMPLEX, 0.8, (255, 255, 255), 2)
     return lienzo
 
