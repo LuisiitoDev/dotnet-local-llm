@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge AI en vivo</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --borde: #262b36; --texto: #e6e8ee; --tenue: #8b93a7;
+    --trazo: #3ddc84; --limpia: #4aa3ff; --acento: #ffb84d; --error: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--texto);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1200px; margin: 0 auto; padding: 20px 16px 48px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .sub { color: var(--tenue); margin: 0 0 16px; }
+  .flujo { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px; align-items: stretch; margin-bottom: 16px; }
+  .paso { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 10px 12px; }
+  .paso b { display: block; margin-bottom: 2px; }
+  .paso span { color: var(--tenue); font-size: 13px; }
+  .flecha { align-self: center; color: var(--tenue); font-size: 20px; }
+  @media (max-width: 760px) { .flujo { grid-template-columns: 1fr; } .flecha { transform: rotate(90deg); justify-self: center; } }
+  .barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .pill { border: 1px solid var(--borde); background: var(--panel); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+  .pill.vivo::before { content: "●"; color: var(--trazo); margin-right: 6px; }
+  .pill.caido::before { content: "●"; color: var(--error); margin-right: 6px; }
+  #ahora { font-weight: 600; color: var(--acento); }
+  .video { width: 100%; border-radius: 10px; border: 1px solid var(--borde); background: #000; display: block; min-height: 120px; }
+  h2 { font-size: 17px; margin: 24px 0 10px; }
+  .vacio { color: var(--tenue); }
+  .evento { background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .cab { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+  .cab .hora { color: var(--tenue); font-variant-numeric: tabular-nums; }
+  .cab .fig { font-weight: 700; font-size: 17px; text-transform: capitalize; }
+  .cab .error { color: var(--error); font-weight: 600; }
+  .chip { font-size: 12px; color: var(--tenue); border: 1px solid var(--borde); border-radius: 6px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+  .chip b { color: var(--texto); font-weight: 600; }
+  .mensaje { font-size: 18px; margin: 10px 0; }
+  .mensaje.nulo { color: var(--tenue); font-size: 14px; font-style: italic; }
+  .par { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 520px; }
+  .par figure { margin: 0; background: #0b0d11; border: 1px solid var(--borde); border-radius: 8px; padding: 6px; }
+  .par figcaption { font-size: 12px; color: var(--tenue); text-align: center; }
+  .par svg { width: 100%; aspect-ratio: 1; display: block; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--tenue); font-size: 13px; }
+  pre { background: #0b0d11; border: 1px solid var(--borde); border-radius: 8px; padding: 10px; margin: 6px 0 0;
+        white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, Menlo, monospace; max-height: 340px; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Edge AI · dibujo con el índice</h1>
+  <p class="sub">Dibuja en el aire con el dedo índice. El Mac captura el trazo, la PC lo reconoce y Gemma lo describe en una frase.</p>
+
+  <div class="flujo">
+    <div class="paso"><b>Mac mini (sensor)</b><span>Cámara → MediaPipe Hands → punta del índice, suavizada → trazo de 32 puntos</span></div>
+    <div class="flecha">→</div>
+    <div class="paso"><b>PC · cerebro .NET</b><span>POST /api/figure → reglas geométricas: figura, centro, radio, vértices</span></div>
+    <div class="flecha">→</div>
+    <div class="paso"><b>Gemma 4 E4B local</b><span>llama-server en la GTX 1080 Ti escribe la frase que vuelve al Mac</span></div>
+  </div>
+
+  <div class="barra">
+    <span id="conexion" class="pill caido">conectando…</span>
+    <span class="pill">ahora: <span id="ahora">—</span></span>
+  </div>
+  <img class="video" src="/video" alt="Cámara del Mac con el panel de dibujo">
+
+  <h2>Mac ⇄ PC, trazo por trazo</h2>
+  <div id="eventos"><p class="vacio">Aún no hay trazos. Levanta solo el índice y dibuja una figura.</p></div>
+</main>
+
+<script>
+const $ = (tag, props = {}, ...hijos) => {
+  const el = document.createElement(tag);
+  Object.assign(el, props);
+  for (const h of hijos) if (h != null) el.append(h);
+  return el;
+};
+const NS = "http://www.w3.org/2000/svg";
+const svgEl = (tag, attrs) => {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+};
+const json = (o) => JSON.stringify(o, null, 2).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]/g, "[$1, $2]");
+
+function dibujo(puntos, cerrada, color, caja) {
+  const svg = svgEl("svg", { viewBox: caja.join(" "), preserveAspectRatio: "xMidYMid meet" });
+  if (puntos && puntos.length > 1) {
+    svg.append(svgEl(cerrada ? "polygon" : "polyline", {
+      points: puntos.map(p => p.join(",")).join(" "), fill: "none", stroke: color,
+      "stroke-width": caja[2] / 80, "stroke-linejoin": "round", "stroke-linecap": "round",
+    }));
+  }
+  return svg;
+}
+
+function cajaComun(...conjuntos) {
+  const pts = conjuntos.filter(Boolean).flat();
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  const lado = Math.max(Math.max(...xs) - x0, Math.max(...ys) - y0, 20) * 1.15;
+  const cx = (x0 + Math.max(...xs)) / 2, cy = (y0 + Math.max(...ys)) / 2;
+  return [cx - lado / 2, cy - lado / 2, lado, lado];
+}
+
+function chip(nombre, valor) {
+  return valor == null ? null : $("span", { className: "chip" }, `${nombre} `, $("b", { textContent: `${valor < 1 ? Number(valor).toFixed(2) : valor < 10 ? Number(valor).toFixed(1) : Math.round(valor)} ms` }));
+}
+
+function tarjeta(ev) {
+  const r = ev.respuesta || {};
+  const t = r.tiempos || {};
+  const cab = $("div", { className: "cab" },
+    $("span", { className: "hora", textContent: ev.hora }),
+    ev.respuesta ? $("span", { className: "fig", textContent: r.figura || "?" })
+                 : $("span", { className: "error", textContent: `sin respuesta${ev.status ? ` (HTTP ${ev.status})` : ""}` }),
+    chip("ida y vuelta", ev.ida_vuelta_ms),
+    chip("reglas", t.reglas_ms), chip("Gemma", t.gemma_ms), chip("total PC", t.total_ms),
+  );
+  const msg = typeof r.mensaje === "string" && r.mensaje.trim()
+    ? $("p", { className: "mensaje", textContent: `“${r.mensaje.trim()}”` })
+    : $("p", { className: "mensaje nulo", textContent: ev.error ? ev.error : "Gemma no envió mensaje." });
+
+  const trazo = ev.solicitud.puntos, limpia = ev.limpia;
+  const caja = cajaComun(trazo, limpia && limpia.puntos);
+  const par = $("div", { className: "par" },
+    $("figure", {}, dibujo(trazo, false, "var(--trazo)", caja), $("figcaption", { textContent: "tu trazo" })),
+    $("figure", {}, limpia ? dibujo(limpia.puntos, limpia.cerrada, "var(--limpia)", caja) : svgEl("svg", { viewBox: caja.join(" ") }),
+      $("figcaption", { textContent: limpia ? "figura limpia" : "sin figura limpia" })),
+  );
+
+  const { prompt, ...resto } = r;
+  return $("article", { className: "evento" }, cab, msg, par,
+    $("details", { open: !!prompt }, $("summary", { textContent: "Prompt enviado a Gemma" }),
+      $("pre", { textContent: prompt || "(la PC no incluyó el prompt en esta respuesta)" })),
+    $("details", {}, $("summary", { textContent: `Solicitud Mac → PC · POST ${ev.url}` }),
+      $("pre", { textContent: json(ev.solicitud) })),
+    $("details", {}, $("summary", { textContent: "Respuesta PC → Mac" }),
+      $("pre", { textContent: ev.respuesta ? json(resto) : (ev.error || "—") })),
+  );
+}
+
+const lista = document.getElementById("eventos");
+const fuente = new EventSource("/events");
+fuente.onopen = () => { conexion.textContent = "en vivo"; conexion.className = "pill vivo"; };
+fuente.onerror = () => { conexion.textContent = "sin conexión con el Mac"; conexion.className = "pill caido"; };
+fuente.addEventListener("estado", (e) => { ahora.textContent = JSON.parse(e.data).texto; });
+const vistos = new Set();  // al reconectar, el Mac reenvía los últimos eventos
+fuente.addEventListener("figura", (e) => {
+  if (vistos.has(e.lastEventId)) return;
+  vistos.add(e.lastEventId);
+  lista.querySelector(".vacio")?.remove();
+  lista.prepend(tarjeta(JSON.parse(e.data)));
+  while (lista.children.length > 20) lista.lastChild.remove();
+});
+</script>
+</body>
+</html>

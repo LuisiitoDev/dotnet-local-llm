@@ -10,12 +10,15 @@ import requests
 from PIL import Image, ImageDraw, ImageFont
 from ultralytics import YOLO
 
+import detector_web as web
 from edge.edge_sensor.perception.one_euro import OneEuroFilter
 
 # --- CONFIGURACIÓN ---
 IP_PC = "192.168.100.14"  # IP de la PC con Windows
 ALERTA_URL = f"http://{IP_PC}:5080/api/vision-alert"
 FIGURA_URL = f"http://{IP_PC}:5080/api/figure"
+WEB_HOST = "127.0.0.1"  # página en vivo; "0.0.0.0" la abre a la LAN (sin contraseña: muestra la cámara)
+WEB_PUERTO = 8000
 COOLDOWN_SEGUNDOS = 15
 UMBRAL = 0.55
 CLASES = {0: "persona", 15: "gato", 16: "perro"}  # índices COCO
@@ -90,14 +93,25 @@ def enviar_alerta(objeto, confianza):
 
 
 def pedir_figura(puntos, w, h, panel):
-    """Envía el trazo al LLM; el resultado se guarda en el panel."""
+    """Envía el trazo a la PC; el resultado se guarda en el panel y se publica en la web."""
+    solicitud = {"puntos": puntos, "ancho": w, "alto": h}
+    evento = {"hora": time.strftime("%H:%M:%S"), "url": FIGURA_URL, "solicitud": solicitud}
+    t0 = time.perf_counter()
     try:
-        res = requests.post(FIGURA_URL, json={"puntos": puntos, "ancho": w, "alto": h}, timeout=30)
+        res = requests.post(FIGURA_URL, json=solicitud, timeout=30)
+        evento["status"] = res.status_code
         panel["figura"] = res.json() if res.status_code == 200 else None
+        if panel["figura"] is None:
+            evento["error"] = res.text[:300]
     except Exception as e:
         print(f"[Error de red figura]: {e}")
-        panel["figura"] = None
+        panel["figura"], evento["error"] = None, str(e)
+    evento["ida_vuelta_ms"] = round((time.perf_counter() - t0) * 1000)
+    evento["respuesta"] = panel["figura"]
+    limpia = figura_limpia(panel["figura"], puntos)
+    evento["limpia"] = limpia and {"puntos": limpia[0].round(1).tolist(), "cerrada": limpia[1]}
     panel["texto"] = panel["figura"]["figura"] if panel["figura"] else "sin respuesta"
+    web.publicar_figura(evento)
 
 
 def preparar_trazo(trazo, n=PUNTOS_ENVIO, recorte=RECORTE_EXTREMOS):
@@ -286,8 +300,10 @@ def main():
     if not cap.isOpened():
         raise SystemExit("Cámara no disponible (revisa permisos de cámara de la Terminal)")
 
+    print(f"Página en vivo: {web.iniciar(WEB_HOST, WEB_PUERTO)}")
     print("Cámara iniciada. Apunta con el índice para dibujar. 'c' limpia el panel, 'q' sale.")
     panel, trazador, ultimo_aviso, fallos = nuevo_panel(), Trazador(), 0, 0
+    estado_web = None
     while True:
         ret, frame = cap.read()
         if not ret:
@@ -329,7 +345,12 @@ def main():
                 panel["crudo"], panel["texto"] = puntos, "enviando"
                 threading.Thread(target=pedir_figura, args=(puntos, w, h, panel), daemon=True).start()
 
-        cv2.imshow("ANE Vision", np.hstack([frame, dibujar_panel(panel, w, h)]))
+        vista = np.hstack([frame, dibujar_panel(panel, w, h)])
+        cv2.imshow("ANE Vision", vista)
+        web.publicar_frame(vista)
+        if panel["texto"] != estado_web:
+            estado_web = panel["texto"]
+            web.publicar_estado(estado_web)
         tecla = cv2.waitKey(1) & 0xFF
         if tecla == ord("q"):
             break
