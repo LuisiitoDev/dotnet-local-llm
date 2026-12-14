@@ -3,7 +3,6 @@ using EdgeBrain.Agent;
 using EdgeBrain.Features.Health;
 using EdgeBrain.Features.Figure;
 using EdgeBrain.Features.Inference;
-using EdgeBrain.Features.Live;
 using EdgeBrain.Features.VisionAlert;
 using Microsoft.AspNetCore.HttpLogging;
 
@@ -23,7 +22,6 @@ builder.Services.AddOptions<BrainOptions>()
 var brainOptions = builder.Configuration.GetSection(BrainOptions.SectionName).Get<BrainOptions>()
     ?? throw new InvalidOperationException($"Config section '{BrainOptions.SectionName}' is missing.");
 builder.Services.AddBrainAgent(brainOptions);
-builder.Services.AddSingleton<FigureTelemetry>();
 
 builder.WebHost.UseUrls(builder.Configuration["Brain:BrainUrl"] ?? string.Empty);
 
@@ -44,7 +42,6 @@ app.MapHealth();
 app.MapInference();
 app.MapVisionAlert();
 app.MapFigure();
-app.MapLive();
 
 app.Run();
 
