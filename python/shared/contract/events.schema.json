@@ -1,0 +1,41 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "edge-ai/events/gesture.confirmed/1.2",
+  "title": "gesture.confirmed",
+  "type": "object",
+  "required": ["schema_version", "event_id", "event_type", "occurred_at", "source", "gesture", "person_bbox"],
+  "additionalProperties": false,
+  "properties": {
+    "schema_version": {"const": "1.2"},
+    "event_id": {"type": "string", "format": "uuid"},
+    "event_type": {"const": "gesture.confirmed"},
+    "occurred_at": {"type": "string", "pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"},
+    "source": {
+      "type": "object", "required": ["node_id", "camera_id", "seq"], "additionalProperties": false,
+      "properties": {
+        "node_id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "camera_id": {"type": "string", "minLength": 1, "maxLength": 64},
+        "seq": {"type": "integer", "minimum": 1}
+      }
+    },
+    "gesture": {
+      "type": "object", "required": ["name", "side", "confidence", "hold_ms"], "additionalProperties": false,
+      "properties": {
+        "name": {"enum": ["wave", "hand_raised", "arms_crossed"]},
+        "side": {"enum": ["left", "right", "both"]},
+        "confidence": {"type": "number", "minimum": 0, "maximum": 1},
+        "hold_ms": {"type": "integer", "minimum": 0}
+      }
+    },
+    "person_bbox": {
+      "type": "object", "required": ["x", "y", "w", "h", "normalized"], "additionalProperties": false,
+      "properties": {
+        "x": {"type": "number", "minimum": 0, "maximum": 1},
+        "y": {"type": "number", "minimum": 0, "maximum": 1},
+        "w": {"type": "number", "minimum": 0, "maximum": 1},
+        "h": {"type": "number", "minimum": 0, "maximum": 1},
+        "normalized": {"const": true}
+      }
+    }
+  }
+}

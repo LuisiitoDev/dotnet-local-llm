@@ -1,0 +1,282 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Edge AI Live</title>
+<style>
+  :root {
+    --bg: #0f1115; --panel: #171a21; --borde: #262b36; --texto: #e6e8ee; --tenue: #8b93a7;
+    --trazo: #3ddc84; --limpia: #4aa3ff; --acento: #ffb84d; --error: #ff6b6b;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--texto);
+         font: 15px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1800px; margin: 0 auto; padding: 14px 16px; height: 100vh; display: flex; flex-direction: column; }
+  h1 { font-size: 20px; margin: 0 0 2px; }
+  .sub { color: var(--tenue); margin: 0 0 10px; font-size: 14px; }
+  .flujo { display: grid; grid-template-columns: 1fr auto 1fr auto 1fr; gap: 8px; align-items: stretch; margin-bottom: 10px; }
+  .paso { background: var(--panel); border: 1px solid var(--borde); border-radius: 10px; padding: 6px 12px; }
+  /* izquierda: cámara y panel de dibujo; derecha: tarjetas en vivo con su propio scroll */
+  /* columna izquierda = ancho de dos vistas 16:9 apiladas que caben en el alto restante (~210 px de cabecera) */
+  .app { flex: 1; min-height: 0; display: grid; gap: 16px;
+         grid-template-columns: minmax(0, min(62%, calc((100vh - 210px) / 2 * 16 / 9))) minmax(380px, 1fr); }
+  .izq { container-type: size; display: flex; flex-direction: column; gap: 10px; min-height: 0; }
+  .vista { position: relative; width: min(100cqw, (100cqh - 10px) / 2 * 16 / 9); aspect-ratio: 16 / 9;
+           overflow: hidden; border-radius: 10px; border: 1px solid var(--borde); background: #000; }
+  .vista img { position: absolute; top: 0; left: 0; height: 100%; width: 200%; display: block; }
+  .vista.dibujo img { transform: translateX(-50%); }  /* el stream es cámara | panel, lado a lado */
+  .vista span { position: absolute; right: 8px; bottom: 6px; font-size: 12px; color: var(--tenue); background: #0009; padding: 1px 6px; border-radius: 4px; }
+  .der { display: flex; flex-direction: column; min-height: 0; }
+  .der h2 { margin: 0 0 8px; }
+  #eventos { flex: 1; min-height: 0; overflow-y: auto; padding-right: 4px; }
+  /* ?story: vista vertical 9:16 para grabar una historia (cámara, dibujo y la última respuesta) */
+  body.story main { height: 100vh; max-width: none; padding: 10px 12px; }
+  body.story .sub, body.story .flujo, body.story .controles, body.story .der h2, body.story #aviso,
+  body.story details, body.story .par { display: none; }
+  body.story h1 { font-size: 17px; margin-bottom: 6px; }
+  body.story .barra { margin-bottom: 8px; }
+  body.story .app { display: flex; flex-direction: column; gap: 8px; }
+  body.story .izq { container-type: normal; gap: 8px; }
+  body.story .vista { width: 100%; }
+  body.story .der { flex: 1; min-height: 0; }
+  body.story #eventos { overflow: hidden; }
+  body.story .evento { padding: 10px; margin-bottom: 8px; }
+  body.story .mensaje { font-size: 16px; }
+  body.story pre { font-size: 11px; max-height: 110px; }
+  @media (max-width: 1000px) {
+    main { height: auto; }
+    .app { grid-template-columns: 1fr; }
+    .izq { container-type: normal; }
+    .vista { width: 100%; }
+    #eventos { overflow: visible; }
+  }
+  .paso b { display: block; margin-bottom: 2px; }
+  .paso span { color: var(--tenue); font-size: 13px; }
+  .flecha { align-self: center; color: var(--tenue); font-size: 20px; }
+  @media (max-width: 760px) { .flujo { grid-template-columns: 1fr; } .flecha { transform: rotate(90deg); justify-self: center; } }
+  .barra { display: flex; gap: 10px; align-items: center; flex-wrap: wrap; margin-bottom: 10px; }
+  .pill { border: 1px solid var(--borde); background: var(--panel); border-radius: 999px; padding: 3px 12px; font-size: 13px; }
+  .pill.vivo::before { content: "●"; color: var(--trazo); margin-right: 6px; }
+  .pill.caido::before { content: "●"; color: var(--error); margin-right: 6px; }
+  #ahora { font-weight: 600; color: var(--acento); }
+  .controles { margin-left: auto; display: flex; gap: 8px; }
+  button { font: inherit; font-size: 14px; color: var(--texto); background: var(--panel); border: 1px solid var(--borde);
+           border-radius: 8px; padding: 6px 14px; cursor: pointer; }
+  button:hover:not(:disabled) { border-color: var(--tenue); }
+  button:disabled { opacity: .45; cursor: default; }
+  button.peligro { color: var(--error); }
+  kbd { font: 12px ui-monospace, Menlo, monospace; border: 1px solid var(--borde); border-radius: 4px; padding: 0 5px; margin-left: 4px; color: var(--tenue); }
+  .aviso { color: var(--acento); margin: 0 0 10px; }
+  h2 { font-size: 17px; margin: 24px 0 10px; }
+  .vacio { color: var(--tenue); }
+  .evento { background: var(--panel); border: 1px solid var(--borde); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
+  .cab { display: flex; flex-wrap: wrap; gap: 8px; align-items: baseline; }
+  .cab .hora { color: var(--tenue); font-variant-numeric: tabular-nums; }
+  .cab .fig { font-weight: 700; font-size: 17px; text-transform: capitalize; }
+  .cab .error { color: var(--error); font-weight: 600; }
+  .chip { font-size: 12px; color: var(--tenue); border: 1px solid var(--borde); border-radius: 6px; padding: 1px 7px; font-variant-numeric: tabular-nums; }
+  .chip b { color: var(--texto); font-weight: 600; }
+  .mensaje { font-size: 18px; margin: 10px 0; }
+  .mensaje.nulo { color: var(--tenue); font-size: 14px; font-style: italic; }
+  .evento.alerta { border-left: 3px solid var(--acento); }
+  .bloque { margin: 10px 0; }
+  .etiqueta { font-size: 12px; color: var(--tenue); text-transform: uppercase; letter-spacing: .04em; }
+  .bloque .mensaje { margin: 4px 0 0; }
+  .vivo-chip { color: var(--acento); border-color: var(--acento); }
+  .cursor { color: var(--acento); animation: parpadeo 1s steps(1) infinite; margin-left: 1px; }
+  @keyframes parpadeo { 50% { opacity: 0; } }
+  .par { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; max-width: 520px; }
+  .par figure { margin: 0; background: #0b0d11; border: 1px solid var(--borde); border-radius: 8px; padding: 6px; }
+  .par figcaption { font-size: 12px; color: var(--tenue); text-align: center; }
+  .par svg { width: 100%; aspect-ratio: 1; display: block; }
+  details { margin-top: 8px; }
+  summary { cursor: pointer; color: var(--tenue); font-size: 13px; }
+  pre { background: #0b0d11; border: 1px solid var(--borde); border-radius: 8px; padding: 10px; margin: 6px 0 0;
+        white-space: pre-wrap; word-break: break-word; font: 12px/1.45 ui-monospace, Menlo, monospace; max-height: 340px; overflow: auto; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Edge AI · draw with your index finger</h1>
+  <p class="sub">Draw in the air with your index finger. The Mac captures the stroke, the PC recognizes the shape and Gemma describes it in one sentence.</p>
+
+  <div class="flujo">
+    <div class="paso"><b>Mac mini (sensor)</b><span>Camera → MediaPipe Hands → smoothed index fingertip → 32-point stroke</span></div>
+    <div class="flecha">→</div>
+    <div class="paso"><b>PC · .NET brain</b><span>POST /api/figure → geometry rules: shape, center, radius, vertices</span></div>
+    <div class="flecha">→</div>
+    <div class="paso"><b>Local Gemma 4 E4B</b><span>llama-server on the GTX 1080 Ti writes the sentence sent back to the Mac</span></div>
+  </div>
+
+  <div class="barra">
+    <span id="conexion" class="pill caido">connecting…</span>
+    <span class="pill">now: <span id="ahora">—</span></span>
+    <div class="controles">
+      <button id="limpiar" type="button" title="Clears the stroke and the shape from the panel">Clear<kbd>C</kbd></button>
+      <button id="detener" type="button" class="peligro" title="Turns off the camera and the detector">Stop</button>
+    </div>
+  </div>
+  <p id="aviso" class="aviso" hidden></p>
+  <div class="app">
+    <section class="izq">
+      <div class="vista"><img src="/video" alt="Mac camera"><span>camera</span></div>
+      <div class="vista dibujo"><img src="/video" alt="Drawing panel"><span>drawing</span></div>
+    </section>
+    <section class="der">
+      <h2>Mac ⇄ PC · prompts and Gemma, live</h2>
+      <div id="eventos"><p class="vacio">No strokes yet. Raise only your index finger and draw a shape.</p></div>
+    </section>
+  </div>
+</main>
+
+<script>
+if (new URLSearchParams(location.search).has("story")) document.body.classList.add("story");
+const $ = (tag, props = {}, ...hijos) => {
+  const el = document.createElement(tag);
+  Object.assign(el, props);
+  for (const h of hijos) if (h != null) el.append(h);
+  return el;
+};
+const NS = "http://www.w3.org/2000/svg";
+// the PC answers "figura" in Spanish; the page shows it in English
+const SHAPES = { circulo: "circle", cuadrado: "square", rectangulo: "rectangle",
+                 triangulo: "triangle", linea: "line", desconocida: "unknown" };
+const svgEl = (tag, attrs) => {
+  const el = document.createElementNS(NS, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, v);
+  return el;
+};
+const json = (o) => JSON.stringify(o, null, 2).replace(/\[\s+(-?[\d.]+),\s+(-?[\d.]+)\s+\]/g, "[$1, $2]");
+
+function dibujo(puntos, cerrada, color, caja) {
+  const svg = svgEl("svg", { viewBox: caja.join(" "), preserveAspectRatio: "xMidYMid meet" });
+  if (puntos && puntos.length > 1) {
+    svg.append(svgEl(cerrada ? "polygon" : "polyline", {
+      points: puntos.map(p => p.join(",")).join(" "), fill: "none", stroke: color,
+      "stroke-width": caja[2] / 80, "stroke-linejoin": "round", "stroke-linecap": "round",
+    }));
+  }
+  return svg;
+}
+
+function cajaComun(...conjuntos) {
+  const pts = conjuntos.filter(Boolean).flat();
+  const xs = pts.map(p => p[0]), ys = pts.map(p => p[1]);
+  const x0 = Math.min(...xs), y0 = Math.min(...ys);
+  const lado = Math.max(Math.max(...xs) - x0, Math.max(...ys) - y0, 20) * 1.15;
+  const cx = (x0 + Math.max(...xs)) / 2, cy = (y0 + Math.max(...ys)) / 2;
+  return [cx - lado / 2, cy - lado / 2, lado, lado];
+}
+
+function chip(nombre, valor) {
+  return valor == null ? null : $("span", { className: "chip" }, `${nombre} `, $("b", { textContent: `${valor < 1 ? Number(valor).toFixed(2) : valor < 10 ? Number(valor).toFixed(1) : Math.round(valor)} ms` }));
+}
+
+const ESPERA = { waiting: "waiting for Gemma…", streaming: "Gemma is writing…" };
+
+function tarjeta(ev) {
+  const r = ev.respuesta || {};
+  const t = r.tiempos || {};
+  const vivo = ev.estado === "waiting" || ev.estado === "streaming";
+  const titulo = ev.tipo === "alert"
+    ? `Alert · ${ev.etiqueta || ev.solicitud.objeto} ${Math.round((ev.solicitud.confianza || 0) * 100)}%`
+    : (r.figura || ev.figura_previa) ? (SHAPES[r.figura || ev.figura_previa] || r.figura || ev.figura_previa)
+    : vivo ? "Stroke sent" : "Stroke";
+  const cab = $("div", { className: "cab" },
+    $("span", { className: "hora", textContent: ev.hora }),
+    $("span", { className: "fig", textContent: titulo }),
+    vivo ? $("span", { className: "chip vivo-chip", textContent: ev.texto ? ESPERA.streaming : ESPERA[ev.estado] }) : null,
+    ev.estado === "error" ? $("span", { className: "error", textContent: `no response${ev.status ? ` (HTTP ${ev.status})` : ""}` }) : null,
+    chip("first token", ev.primer_token_ms),
+    chip("round trip", ev.ida_vuelta_ms),
+    chip("rules", t.reglas_ms), chip("Gemma", t.gemma_ms), chip("PC total", t.total_ms),
+    ev.via === "fallback" ? $("span", { className: "chip", title: ev.aviso_stream || "", textContent: "no streaming (fallback)" }) : null,
+    ev.via === "stream" && ev.aviso_stream ? $("span", { className: "chip", title: ev.aviso_stream, textContent: `PC: ${ev.aviso_stream}` }) : null,
+  );
+
+  const prompt = ev.prompt || r.prompt;
+  const bloquePrompt = $("div", { className: "bloque" },
+    $("div", { className: "etiqueta", textContent: "Prompt sent to Gemma" }),
+    $("pre", { className: "prompt", textContent: prompt || (vivo ? "waiting for the prompt…" : "(the PC did not include the prompt)") }));
+
+  const texto = (ev.texto || "").trim();
+  const respuesta = $("p", { className: "mensaje" + (texto || vivo ? "" : " nulo") },
+    $("span", { className: "texto", textContent: texto || (vivo ? "" : ev.error || "Gemma sent no message.") }),
+    vivo ? $("span", { className: "cursor", textContent: "▍" }) : null);
+  const bloqueRespuesta = $("div", { className: "bloque" },
+    $("div", { className: "etiqueta", textContent: "Gemma's reply" }), respuesta);
+
+  let par = null;
+  if (ev.tipo !== "alert" && ev.solicitud.puntos) {
+    const trazo = ev.solicitud.puntos, limpia = ev.limpia;
+    const caja = cajaComun(trazo, limpia && limpia.puntos);
+    par = $("div", { className: "par" },
+      $("figure", {}, dibujo(trazo, false, "var(--trazo)", caja), $("figcaption", { textContent: "your stroke" })),
+      $("figure", {}, limpia ? dibujo(limpia.puntos, limpia.cerrada, "var(--limpia)", caja) : svgEl("svg", { viewBox: caja.join(" ") }),
+        $("figcaption", { textContent: limpia ? "clean shape" : vivo ? "waiting…" : "no clean shape" })));
+  }
+
+  const { prompt: _, ...resto } = r;
+  const art = $("article", { className: "evento" + (ev.tipo === "alert" ? " alerta" : "") }, cab, bloquePrompt, bloqueRespuesta, par,
+    $("details", {}, $("summary", { textContent: `Request Mac → PC · POST ${ev.url}` }),
+      $("pre", { textContent: json(ev.solicitud) })),
+    vivo ? null : $("details", {}, $("summary", { textContent: "Response PC → Mac" }),
+      $("pre", { textContent: ev.respuesta ? json(resto) : (ev.error || "—") })),
+  );
+  art.dataset.id = ev.id;
+  return art;
+}
+
+async function control(accion) {
+  try {
+    const r = await fetch("/control", { method: "POST", headers: { "Content-Type": "application/json" },
+                                        body: JSON.stringify({ accion }) });
+    if (!r.ok) throw new Error(`HTTP ${r.status}`);
+  } catch (e) {
+    avisar(`Could not ${accion === "limpiar" ? "clear" : "stop"}: ${e.message}`);
+  }
+}
+function avisar(texto) { aviso.textContent = texto; aviso.hidden = !texto; }
+function detenido() {
+  limpiar.disabled = detener.disabled = true;
+  avisar("Detector stopped. To start again, open Detector.command.");
+}
+limpiar.onclick = () => control("limpiar");
+detener.onclick = () => { if (confirm("Stop the detector and turn off the camera?")) control("detener"); };
+document.addEventListener("keydown", (e) => {
+  if (e.key.toLowerCase() === "c" && !e.metaKey && !e.ctrlKey && !e.altKey && !limpiar.disabled) control("limpiar");
+});
+
+const lista = document.getElementById("eventos");
+const fuente = new EventSource("/events");
+fuente.onopen = () => { conexion.textContent = "live"; conexion.className = "pill vivo"; };
+fuente.onerror = () => { conexion.textContent = "no connection to the Mac"; conexion.className = "pill caido"; };
+fuente.addEventListener("estado", (e) => {
+  const texto = JSON.parse(e.data).texto;
+  ahora.textContent = texto;
+  if (texto === "stopped") { detenido(); fuente.close(); conexion.textContent = "stopped"; conexion.className = "pill caido"; }
+});
+const porId = (id) => lista.querySelector(`[data-id="${id}"]`);
+fuente.addEventListener("evento", (e) => {
+  const ev = JSON.parse(e.data), nueva = tarjeta(ev), vieja = porId(ev.id);
+  lista.querySelector(".vacio")?.remove();
+  if (vieja) vieja.replaceWith(nueva); else lista.prepend(nueva);
+  while (lista.children.length > 40) lista.lastChild.remove();
+});
+fuente.addEventListener("prompt", (e) => {
+  const { id, prompt } = JSON.parse(e.data);
+  const pre = porId(id)?.querySelector(".prompt");
+  if (pre) pre.textContent = prompt;
+});
+fuente.addEventListener("token", (e) => {
+  const { id, texto } = JSON.parse(e.data);
+  const card = porId(id);
+  if (!card) return;
+  card.querySelector(".mensaje .texto").textContent += texto;
+  const chip = card.querySelector(".vivo-chip");
+  if (chip) chip.textContent = ESPERA.streaming;
+});
+</script>
+</body>
+</html>
