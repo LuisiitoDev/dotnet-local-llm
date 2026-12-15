@@ -1,6 +1,12 @@
-# dotnet-local-llm
+# local-ai-lab
 
-A small .NET 10 HTTP service that puts a local LLM behind two endpoints. It runs
+A home lab demo in two parts:
+
+- `brain/`: a small .NET 10 HTTP service on a Windows PC that puts a local LLM behind HTTP endpoints.
+- `python/`: a detector on a Mac that draws with your index fingertip on the camera image, sends the stroke
+  to the brain and shows Gemma's reply live on a local web page. See [Mac detector](#mac-detector-python).
+
+The brain runs
 [llama.cpp](https://github.com/ggml-org/llama.cpp) `llama-server` (CUDA build) with an
 OpenAI-compatible Chat Completions API, and uses the Microsoft Agent Framework to talk to it.
 
@@ -54,6 +60,29 @@ dotnet test brain/EdgeBrain.slnx
 ```
 
 Tests use fakes (`IChatClient`, `HttpMessageHandler`). They need no GPU and no model.
+
+## Mac detector (python/)
+
+Runs on an Apple silicon Mac with a camera. It needs the brain running on the PC and reachable on the LAN
+(port 5080).
+
+```bash
+cd python
+python3.12 -m venv .venv
+.venv/bin/pip install coremltools opencv-python mediapipe numpy requests pillow ultralytics pyyaml
+```
+
+- Start: double-click `python/Detector.command` in Finder (or `open python/Detector.command`). It opens
+  http://localhost:8000/, which is the whole app: draw with only your index finger up, then wait for the reply.
+  The page has Clear and Stop buttons. The log goes to `$TMPDIR/edge-ai-detector.log`.
+- Record a 30-second WhatsApp story of the demo: double-click `python/Record Story.command` (needs Google Chrome
+  and Screen Recording permission for Terminal). The MP4 lands on the Desktop.
+- The PC address defaults to the one in `detector_ane.py`. Set `BRAIN_HOST=<pc-ip>` to use another one.
+- YOLO weights (`yolov8n.pt`) download on first run and are exported to Core ML next to the script. They are not
+  in git.
+- Tests: `cd python && .venv/bin/pip install pytest && .venv/bin/python -m pytest`.
+
+The page binds to 127.0.0.1 only, because it shows the camera and has no password.
 
 ## License
 

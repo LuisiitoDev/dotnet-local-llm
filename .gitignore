@@ -47,3 +47,16 @@ appsettings.Development.json
 ## OS
 Thumbs.db
 Desktop.ini
+
+## Python (Mac detector in python/)
+__pycache__/
+*.pyc
+.venv/
+.pytest_cache/
+.ruff_cache/
+bench/results/
+# Downloaded or exported vision models
+*.pt
+*.mlpackage/
+*.onnx
+*.task

@@ -1,5 +1,6 @@
 import argparse
 import json
+import os
 import time
 import threading
 from pathlib import Path
@@ -16,7 +17,7 @@ import detector_web as web
 from edge.edge_sensor.perception.one_euro import OneEuroFilter
 
 # --- CONFIGURACIÓN ---
-IP_PC = "192.168.100.14"  # IP de la PC con Windows
+IP_PC = os.environ.get("BRAIN_HOST", "192.168.100.14")  # IP de la PC con Windows (o BRAIN_HOST)
 ALERTA_URL = f"http://{IP_PC}:5080/api/vision-alert"
 FIGURA_URL = f"http://{IP_PC}:5080/api/figure"
 # Cada consulta a Gemma usa primero la versión /stream (SSE: prompt, token…, done, error)
