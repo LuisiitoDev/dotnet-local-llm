@@ -6,6 +6,17 @@ dependencies = ["numpy", "opencv-python", "pyyaml"]
 
 [project.optional-dependencies]
 dev = ["pytest", "ruff"]
+# Mac detector (detector_ane.py). mediapipe 0.10.21 is the last release with mp.solutions;
+# 0.10.30+ and 1.x removed it. It needs numpy<2, and opencv-python 4.12+ needs numpy>=2.
+detector = [
+    "mediapipe==0.10.21",
+    "numpy<2",
+    "opencv-python<4.12",
+    "coremltools",
+    "requests",
+    "pillow",
+    "ultralytics",
+]
 
 [tool.setuptools.packages.find]
 include = ["edge*", "shared*"]

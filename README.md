@@ -69,8 +69,12 @@ Runs on an Apple silicon Mac with a camera. It needs the brain running on the PC
 ```bash
 cd python
 python3.12 -m venv .venv
-.venv/bin/pip install coremltools opencv-python mediapipe numpy requests pillow ultralytics pyyaml
+.venv/bin/pip install coremltools "opencv-python<4.12" "mediapipe==0.10.21" "numpy<2" requests pillow ultralytics pyyaml
 ```
+
+Keep mediapipe at 0.10.21: it is the last release with `mp.solutions` (hands), which the detector uses.
+Newer releases (0.10.30 and up, including 1.x) removed it and the detector stops at startup. 0.10.21 needs
+numpy below 2 and has no wheels for Python 3.13, so use Python 3.12.
 
 - Start: double-click `python/Detector.command` in Finder (or `open python/Detector.command`). It opens
   http://localhost:8000/, which is the whole app: draw with only your index finger up, then wait for the reply.

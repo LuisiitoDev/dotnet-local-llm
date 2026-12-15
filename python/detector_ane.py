@@ -389,6 +389,10 @@ def main():
     args.add_argument("--ventana", action="store_true",
                       help="also open the OpenCV window (keys c and q)")
     ventana = args.parse_args().ventana
+    if not hasattr(mp, "solutions"):
+        raise SystemExit(
+            f"mediapipe {getattr(mp, '__version__', '?')} has no mp.solutions (removed in 0.10.30+). "
+            'Run: .venv/bin/pip install "mediapipe==0.10.21" "numpy<2" "opencv-python<4.12"')
     modelo = cargar("yolov8n.pt")  # alertas por objeto
     hands = mp.solutions.hands.Hands(max_num_hands=1, min_detection_confidence=0.6,
                                      min_tracking_confidence=0.5)
